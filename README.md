@@ -50,9 +50,31 @@ Chép mã nguồn lên máy (không chép `node_modules`, `backup`, `server/.env
 sudo bash setup.sh
 ```
 
-`setup.sh` cài Docker và PostgreSQL 18 nếu máy chưa có, tạo cơ sở dữ liệu và `server/.env` (mật khẩu sinh ngẫu nhiên), cho container kết nối PostgreSQL, dựng và khởi động. Đăng nhập bằng `admin`, mật khẩu là `ADMIN_PASSWORD` trong `server/.env`. Cập nhật mã xong chạy lại đúng lệnh này; dữ liệu và mật khẩu giữ nguyên. Máy đã có PostgreSQL thì dùng luôn bản đó, và hỏi trước nếu phải khởi động lại nó.
+`setup.sh` cài Docker và PostgreSQL 18 nếu máy chưa có, tạo cơ sở dữ liệu và `server/.env` (mật khẩu sinh ngẫu nhiên), cho container kết nối PostgreSQL, dựng và khởi động. Đăng nhập bằng `admin`, mật khẩu là `ADMIN_PASSWORD` trong `server/.env`. Chạy lại được nhiều lần; dữ liệu và mật khẩu giữ nguyên. Máy đã có PostgreSQL thì dùng luôn bản đó, và hỏi trước nếu phải khởi động lại nó.
 
 Script không đặt lịch sao lưu, HTTPS và tường lửa cho cổng 8083. Máy chung với RMS vẫn phải làm bước 1 và bước 6–8 dưới đây; script thay cho bước 2–5.
+
+### Deploy tự động
+
+Đẩy mã lên nhánh `main` là máy chủ tự cập nhật trong khoảng 5 phút. Máy chủ tự kéo mã về nên không phải mở cổng hay lưu khóa trên GitHub. Mã nguồn trên máy chủ phải là bản git; nếu trước đây chép tay thì chuyển một lần (tệp mã sửa tay trên máy chủ sẽ bị ghi đè; `.env`, `server/.env`, `backup` giữ nguyên):
+
+```bash
+cd /data/code/BVNA_Quality
+git init -b main
+git remote add origin https://github.com/NguyenHung2381/BVNA_Quality.git
+git fetch origin main && git reset --hard FETCH_HEAD
+sudo bash setup.sh   # cài lịch bvna-deploy.timer
+```
+
+Mỗi lần có mã mới, `deploy.sh` dựng image, sao lưu cơ sở dữ liệu vào `backup/truoc-deploy-*.dump` (giữ 5 bản gần nhất) rồi mới thay bản đang chạy. Dựng lỗi thì bản cũ vẫn chạy và lần sau thử lại; chạy lên lỗi thì tự quay về mã cũ, còn cơ sở dữ liệu không tự khôi phục. Đừng sửa mã trên máy chủ: có tệp sửa tay thì `deploy.sh` dừng.
+
+```bash
+sudo systemctl start bvna-deploy               # deploy ngay, không chờ
+journalctl -u bvna-deploy -n 50                # nhật ký
+sudo systemctl disable --now bvna-deploy.timer # tắt
+```
+
+`deploy.sh` không chạy test, nên chạy `npm test` trước khi đẩy. Ai đẩy được lên `main` là chạy được mã với quyền root trên máy chủ: bật xác thực hai lớp cho tài khoản GitHub. Thử `deploy.sh`: `bash deploy.test.sh`.
 
 ### Chạy thật, chung máy chủ với RMS
 

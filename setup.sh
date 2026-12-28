@@ -98,6 +98,33 @@ docker compose build
 docker compose up -d --wait --wait-timeout 180 || { docker compose logs --tail 40; die 'chưa khởi động được, xem nhật ký ở trên'; }
 docker compose exec -T web wget -qO- http://127.0.0.1:8080/api/health
 
+step 'Deploy tự động'
+if [ -d .git ]; then
+  cat > /etc/systemd/system/bvna-deploy.service <<EOF
+[Unit]
+Description=Deploy BVNA Quality khi nhánh main có mã mới
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=/bin/bash "$PWD/deploy.sh"
+EOF
+  cat > /etc/systemd/system/bvna-deploy.timer <<EOF
+[Timer]
+OnCalendar=*:0/5
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now bvna-deploy.timer
+  echo 'Đã bật: mỗi 5 phút kiểm tra nhánh main. Nhật ký: journalctl -u bvna-deploy'
+else
+  echo 'Chưa bật: thư mục này không phải bản git clone, xem mục "Deploy tự động" trong README.md'
+fi
+
 cat <<EOF
 
 

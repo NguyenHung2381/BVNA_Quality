@@ -38,8 +38,6 @@ Chỉ cập nhật một bên: thêm `web` hoặc `api` vào cuối lệnh.
 
 Mở http://localhost:8083, đăng nhập bằng `admin`. Lần chạy đầu tự tạo bảng, nạp đơn vị và nhân sự mặc định. Cấp tài khoản cho người khác ở **Tài khoản**, biểu tượng chìa khóa. Nút **Cấp tài khoản trưởng đơn vị** cấp một lần cho mọi trưởng đơn vị chưa có tài khoản; mật khẩu chỉ hiện lúc đó, tải về Excel để phát.
 
-Để demo, đặt `DEMO_SWITCH=1` trong `server/.env` rồi chạy lại lệnh trên: người đăng nhập bằng tài khoản quản trị chọn được nhân sự bất kỳ ở thanh trên cùng để dùng hệ thống với vai đó, không cần cấp tài khoản. Nhật ký ghi tên người được chọn, nên tắt khi dùng với dữ liệu thật.
-
 Máy khác trong mạng mở `http://<IP máy này>:8083`. Muốn chỉ máy này mở được, tạo tệp `.env` cạnh `compose.yaml`, ghi `FRONTEND_BIND=127.0.0.1:8083`.
 
 Sao lưu định kỳ bằng `pg_dump` cơ sở dữ liệu `bvna_quality` (gồm cả tệp minh chứng).
@@ -82,7 +80,7 @@ sudo systemctl reload postgresql@18-main
 sudo -u postgres psql -c "select line_number, error from pg_hba_file_rules where error is not null"   # phải trống
 ```
 
-4. Chép `server/.env.example` thành `server/.env`, điền `PGPASSWORD`, `ADMIN_PASSWORD`, để trống `DEMO_SWITCH`, rồi `chmod 600 server/.env`.
+4. Chép `server/.env.example` thành `server/.env`, điền `PGPASSWORD`, `ADMIN_PASSWORD`, rồi `chmod 600 server/.env`.
 5. Khởi động:
 
 ```bash
@@ -134,8 +132,7 @@ Test máy chủ: đặt `PGUSER`, `PGPASSWORD`, `PGDATABASE` rồi `npm test` tr
 |---|---|
 | `POST /api/login` `{username, password}`, `POST /api/logout`, `GET /api/me` | Đăng nhập bằng cookie, phiên 7 ngày |
 | `POST /api/password` `{current, password}` | Tự đổi mật khẩu |
-| `POST /api/switch` `{personId}` | Quản trị chuyển nhanh tài khoản khi demo (`DEMO_SWITCH=1`) |
-| `GET /api/state` | `{state, versions, demo}`; `state` đúng hình dạng trong `frontend/src/store.jsx`, chỉ gồm phần người đăng nhập được xem |
+| `GET /api/state` | `{state, versions}`; `state` đúng hình dạng trong `frontend/src/store.jsx`, chỉ gồm phần người đăng nhập được xem |
 | `POST /api/changes` `{changes: [{collection, id, data, version}], log, link, op}` | Ghi một nhóm thay đổi, được hết hoặc không ghi gì. `data: null` là xóa; bỏ `version` khi tạo mới; 409 nếu người khác đã sửa trước. `op` là mã thao tác, gửi lại không bị ghi hai lần |
 | `POST /api/files` (nội dung tệp, tiêu đề `X-File-Name`), `GET`/`DELETE /api/files/:id` | Tệp minh chứng, tối đa 20 MB. Không xóa được tệp đang dùng |
 | `GET /api/accounts`, `PUT /api/accounts/:personId` `{username, password}` | QLCL, Ban Giám đốc cấp tài khoản cho nhân sự |

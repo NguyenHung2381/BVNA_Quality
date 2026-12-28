@@ -8,8 +8,7 @@ const POLL_MS = 15_000
 const RETRY_MS = 5_000
 
 // phase: loading | login | ready | failed; expired: phiên hết hạn khi đang làm việc
-// demo: được chuyển tài khoản nhanh
-let snap = { phase: 'loading', state: null, demo: false, expired: false, offline: false, error: '' }
+let snap = { phase: 'loading', state: null, expired: false, offline: false, error: '' }
 let versions = {}
 let etag = ''
 let queue = [] // { op, fn, log, link, base, changes, tries }; base: trạng thái ngay trước thao tác
@@ -78,7 +77,6 @@ async function load() {
   const body = await res.json()
   etag = res.headers.get('etag') || ''
   versions = body.versions
-  snap = { ...snap, demo: body.demo } // rebase bên dưới sẽ báo cho giao diện
   const round = snap.state?.activeRoundId || localStorage.getItem(ROUND_KEY)
   if (body.state.rounds.some((r) => r.id === round)) body.state.activeRoundId = round
   rebase(dropKad(body.state))
@@ -180,13 +178,6 @@ export async function login(username, password) {
 export async function logout() {
   await sync()
   await call('POST', '/logout')
-  location.reload()
-}
-
-export async function switchUser(personId) {
-  await sync()
-  if (queue.length) throw new Error('còn thay đổi chưa lưu lên máy chủ')
-  await call('POST', '/switch', { personId })
   location.reload()
 }
 

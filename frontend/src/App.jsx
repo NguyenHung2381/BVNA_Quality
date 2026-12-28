@@ -3,9 +3,9 @@ import {
   LayoutDashboard, Users, BarChart3, Settings, Bell, Search, ChevronLeft, Menu, MoreVertical, X, Info, UserRound, Activity, ListFilter, Building2, Waypoints,
 } from 'lucide-react'
 import { useStore, useMe, ROLES, canManageAll, unitName } from './store'
-import { ask, say, useHashRoute, go, Avatar, Empty, Options, Select } from './components/ui'
+import { ask, say, useHashRoute, go, Avatar, Empty } from './components/ui'
 import { PasswordModal } from './components/Account'
-import { clearError, getSnapshot, logout, subscribe, switchUser } from './lib/sync'
+import { clearError, getSnapshot, logout, subscribe } from './lib/sync'
 import { fmtDate } from './lib/rules'
 import { alertsFor } from './lib/work'
 import { canOpen, homeOf } from './lib/view'
@@ -64,7 +64,7 @@ const COLLAPSE_KEY = 'bvna-sidebar-collapsed'
 
 export default function App() {
   const { state, api } = useStore()
-  const { offline, error, demo } = useSyncExternalStore(subscribe, getSnapshot)
+  const { offline, error } = useSyncExternalStore(subscribe, getSnapshot)
   const route = useHashRoute()
   const me = useMe()
   const [q, setQ] = useState('')
@@ -267,21 +267,6 @@ export default function App() {
           </div>
         </header>
 
-        {demo && (
-          <div className="banner">
-            <UserRound size={16} />
-            <label htmlFor="demo-user">Chế độ demo, đang dùng tài khoản:</label>
-            <div className="demo-user">
-              <Select id="demo-user" value={me.id} onChange={(e) => switchUser(e.target.value).catch((err) => say(`Chưa chuyển được: ${err.message}`))}>
-                {Object.entries(ROLES).map(([role, { label }]) => (
-                  <optgroup key={role} label={label}>
-                    <Options items={state.people.filter((p) => p.role === role).map((p) => [p.id, `${p.name} – ${unitName(state, p.unitId)}`])} />
-                  </optgroup>
-                ))}
-              </Select>
-            </div>
-          </div>
-        )}
         {state.tasks.some((t) => t.id.startsWith('demo-')) && (
           <div className="banner">
             <Info size={16} /> Đang hiển thị <b>dữ liệu minh họa</b> (kết quả đánh giá, công việc, văn bản là giả lập).

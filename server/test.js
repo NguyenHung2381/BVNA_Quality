@@ -842,31 +842,6 @@ test('gửi từng phần: tiêu chí đủ căn cứ gửi trước, chỉ khó
   await pool.query('delete from records where id = $1 or id like $2', [did, `${did}#%`])
 })
 
-test('chuyển tài khoản demo: chỉ khi bật, chỉ phiên của quản trị', async (t) => {
-  t.after(() => delete process.env.DEMO_SWITCH)
-  delete process.env.DEMO_SWITCH
-  const demo = await client('admin')
-  const to = async (call, personId) => (await call('POST', '/api/switch', { personId })).status
-  const who = async () => (await demo('GET', '/api/me')).body.id
-  assert.equal(await to(demo, 'nv1'), 403)
-  process.env.DEMO_SWITCH = '1'
-  assert.equal(await to(hcqt, 'head-QLCL'), 403)
-  assert.equal(await to(demo, 'khong-co'), 404)
-  // u-phuong không có tài khoản vẫn đóng vai được, nhưng không xóa được quản trị đang chạy demo
-  assert.equal(await to(demo, 'u-phuong'), 204)
-  const { state, versions } = (await demo('GET', '/api/state')).body
-  assert.equal(state.currentUserId, 'u-phuong')
-  assert.equal((await change(demo, { ...add('people', 'head-QLCL', null), version: versions['people/head-QLCL'] })).status, 400)
-  assert.equal((await demo('POST', '/api/password', { current: PASS, password: PASS })).status, 403)
-  // đang là nhân viên thì chỉ có quyền nhân viên, nhưng vẫn chuyển tiếp được
-  assert.equal(await to(demo, 'nv1'), 204)
-  assert.equal((await demo('GET', '/api/accounts')).status, 403)
-  assert.equal((await demo('GET', '/api/state')).body.demo, true)
-  assert.equal(await who(), 'nv1')
-  delete process.env.DEMO_SWITCH // tắt demo thì phiên trở về đúng người đăng nhập
-  assert.equal(await who(), 'head-QLCL')
-})
-
 test('phạm vi áp dụng quyết định riêng từng kỳ, có căn cứ', async () => {
   const o = { applicable: false, scope: { roundId: 'r1', basis: 'QĐ cũ' }, scopes: { r2: { applicable: false, basis: 'QĐ 5' } } }
   const at = (round) => assignmentOf({ overrides: { '3.3.5': o }, activeRoundId: round }, '3.3.5').applicable

@@ -1,6 +1,5 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { canManageAll } from '../frontend/src/lib/perm.js'
 import { pool } from './db.js'
 import { HttpError } from './policy.js'
 
@@ -62,34 +61,16 @@ export async function logout(req, res) {
   res.status(204).end()
 }
 
-// Chuyển tài khoản nhanh khi demo: chỉ phiên do quản trị đăng nhập, và chỉ khi máy chủ bật DEMO_SWITCH=1
-export const canSwitch = (owner) => process.env.DEMO_SWITCH === '1' && canManageAll(owner)
-
 // Vai trò, đơn vị đọc lại mỗi yêu cầu nên đổi quyền có hiệu lực ngay.
-// req.owner: người đã đăng nhập; req.user: người đang thao tác (khác owner khi demo)
 export async function requireUser(req, res, next) {
   const { rows } = await pool.query(
-    `select o.data as owner, a.data as acting from sessions s
-     join records o on o.collection = 'people' and o.id = s.person_id
-     left join records a on a.collection = 'people' and a.id = s.acting_as
+    `select p.data from sessions s join records p on p.collection = 'people' and p.id = s.person_id
      where s.token_hash = $1 and s.expires_at > now()`,
     [tokenHash(readToken(req) || '')],
   )
   if (!rows[0]) throw new HttpError(401, 'Chưa đăng nhập')
-  const { owner, acting } = rows[0]
-  req.owner = owner
-  req.user = (canSwitch(owner) && acting) || owner
+  req.user = rows[0].data
   next()
-}
-
-export async function switchUser(req, res) {
-  if (!canSwitch(req.owner)) throw new HttpError(403, 'Chuyển tài khoản nhanh chỉ dành cho quản trị khi máy chủ bật chế độ demo')
-  const { rowCount } = await pool.query(
-    `update sessions set acting_as = $1 where token_hash = $2 and exists (select 1 from records where collection = 'people' and id = $1)`,
-    [String(req.body?.personId ?? ''), tokenHash(readToken(req))],
-  )
-  if (!rowCount) throw new HttpError(404, 'Không tìm thấy nhân sự')
-  res.status(204).end()
 }
 
 export async function changePassword(req, res) {

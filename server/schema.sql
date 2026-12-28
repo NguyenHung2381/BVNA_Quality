@@ -23,8 +23,6 @@ create table if not exists sessions (
   person_id  text not null references accounts on delete cascade,
   expires_at timestamptz not null
 );
--- người mà quản trị đang đóng vai khi demo (DEMO_SWITCH=1)
-alter table sessions add column if not exists acting_as text;
 
 create table if not exists activity (
   id      bigint generated always as identity primary key,

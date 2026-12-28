@@ -6,7 +6,7 @@ import { COLLECTIONS, recordKey, toRecords, trace } from '../frontend/src/lib/re
 import { isScoring } from '../frontend/src/lib/rules.js'
 import { descendantsOf } from '../frontend/src/lib/taskflow.js'
 import { viewOf } from '../frontend/src/lib/view.js'
-import { canSwitch, changePassword, hashPassword, login, logout, normUsername, requireUser, switchUser, validPassword } from './auth.js'
+import { changePassword, hashPassword, login, logout, normUsername, requireUser, validPassword } from './auth.js'
 import { loadRecords, pool, put, upsert, writeTx } from './db.js'
 import { HttpError, check } from './policy.js'
 
@@ -81,7 +81,6 @@ async function saveChanges(req, res) {
     }
     const self = state.people.find((p) => p.id === me.id)
     if (!self || (canManageAll(me) && !canManageAll(self)) || (canManageOrg(me) && !canManageOrg(self))) throw new HttpError(400, 'Không thể tự xóa hoặc tự bỏ quyền quản trị của mình')
-    if (req.owner.id !== me.id && !canManageAll(state.people.find((p) => p.id === req.owner.id))) throw new HttpError(400, 'Không thể xóa hoặc bỏ quyền của tài khoản quản trị đang chạy demo')
 
     const ids = (collection) => removed.filter((r) => r.collection === collection).map((r) => r.id)
     if (removed.length)
@@ -121,7 +120,6 @@ async function getState(req, res) {
   res.json({
     state: { ...view, version: 1, currentUserId: req.user.id, activeRoundId: defaultRound(view.rounds)?.id },
     versions: Object.fromEntries([...rows].filter(([k]) => keys.has(k)).map(([k, r]) => [k, r.version])),
-    demo: canSwitch(req.owner),
   })
 }
 
@@ -129,7 +127,7 @@ async function getState(req, res) {
 async function importBackup(req, res) {
   const { files = [], ...s } = req.body || {}
   if (!s.version || !isObject(s.assessments) || !Array.isArray(s.people)) throw new HttpError(400, 'Tệp không đúng định dạng sao lưu của hệ thống')
-  if (![req.user, req.owner].every((u) => canManageAll(s.people.find((p) => p?.id === u.id)))) throw new HttpError(400, 'Tệp sao lưu không có người đang đăng nhập với vai trò quản trị')
+  if (!canManageAll(s.people.find((p) => p?.id === req.user.id))) throw new HttpError(400, 'Tệp sao lưu không có người đang đăng nhập với vai trò quản trị')
   const records = toRecords(s)
   if (!records.every((r) => typeof r.id === 'string' && r.id && isObject(r.data))) throw new HttpError(400, 'Tệp sao lưu có bản ghi thiếu mã hoặc sai định dạng')
   if (new Set(records.map(recordKey)).size !== records.length) throw new HttpError(400, 'Tệp sao lưu có bản ghi trùng mã')
@@ -287,7 +285,6 @@ app.use('/api', (req, res, next) => {
 })
 app.get('/api/me', (req, res) => res.json(req.user))
 app.post('/api/password', json, changePassword)
-app.post('/api/switch', json, switchUser)
 app.get('/api/state', getState)
 app.post('/api/changes', express.json({ limit: '20mb' }), saveChanges)
 app.post('/api/import', admin, express.json({ limit: '300mb' }), importBackup)

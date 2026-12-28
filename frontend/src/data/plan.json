@@ -1,0 +1,1612 @@
+{
+ "units": [
+  {
+   "id": "BGD",
+   "name": "Ban Giám đốc",
+   "type": "Lãnh đạo"
+  },
+  {
+   "id": "QLCL",
+   "name": "Phòng Quản lý chất lượng",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "KHTH",
+   "name": "Phòng Kế hoạch tổng hợp",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "TCCB",
+   "name": "Phòng Tổ chức cán bộ",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "TCKT",
+   "name": "Phòng Tài chính kế toán",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "DIEUDUONG",
+   "name": "Phòng Điều dưỡng",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "CNTT",
+   "name": "Phòng Công nghệ thông tin",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "CSHT",
+   "name": "Phòng Cơ sở hạ tầng & Trang thiết bị",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "HCQT",
+   "name": "Tổ Hành chính quản trị",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "CTXH",
+   "name": "Tổ Công tác xã hội",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "DAUTHAU",
+   "name": "Đơn vị Quản lý đấu thầu",
+   "type": "Phòng chức năng"
+  },
+  {
+   "id": "DAOTAO",
+   "name": "Trung tâm Đào tạo & Chỉ đạo tuyến",
+   "type": "Trung tâm"
+  },
+  {
+   "id": "THANHTRA",
+   "name": "Thanh tra",
+   "type": "Đoàn thể / Hội đồng"
+  },
+  {
+   "id": "CONGDOAN",
+   "name": "Công đoàn",
+   "type": "Đoàn thể / Hội đồng"
+  },
+  {
+   "id": "DANGUY",
+   "name": "Đảng ủy",
+   "type": "Đoàn thể / Hội đồng"
+  },
+  {
+   "id": "HDKHKT",
+   "name": "Hội đồng Khoa học kỹ thuật",
+   "type": "Đoàn thể / Hội đồng"
+  },
+  {
+   "id": "KKB",
+   "name": "Khoa Khám bệnh",
+   "type": "Khoa lâm sàng",
+   "code": "K01"
+  },
+  {
+   "id": "CAPCUU",
+   "name": "Khoa cấp cứu",
+   "type": "Khoa lâm sàng",
+   "code": "K02"
+  },
+  {
+   "id": "HSTC",
+   "name": "Khoa Hồi sức tích cực",
+   "type": "Khoa lâm sàng",
+   "code": "K48.1"
+  },
+  {
+   "id": "HSTCNK",
+   "name": "Hồi sức tích cực ngoại khoa",
+   "type": "Khoa lâm sàng",
+   "code": "K48.2"
+  },
+  {
+   "id": "CHONGDOC",
+   "name": "Khoa Chống độc",
+   "type": "Khoa lâm sàng",
+   "code": "K49"
+  },
+  {
+   "id": "GMHS",
+   "name": "Khoa Phẫu thuật - Gây mê hồi sức",
+   "type": "Khoa lâm sàng",
+   "code": "K26"
+  },
+  {
+   "id": "NTTN",
+   "name": "Khoa Ngoại thận - tiết niệu",
+   "type": "Khoa lâm sàng",
+   "code": "K23"
+  },
+  {
+   "id": "NOITHAN",
+   "name": "Khoa Nội thận - tiết niệu",
+   "type": "Khoa lâm sàng",
+   "code": "K07"
+  },
+  {
+   "id": "NOIHH",
+   "name": "Khoa Nội hô hấp",
+   "type": "Khoa lâm sàng",
+   "code": "K50"
+  },
+  {
+   "id": "NHI",
+   "name": "Khoa Nhi",
+   "type": "Khoa lâm sàng",
+   "code": "K18"
+  },
+  {
+   "id": "SAN",
+   "name": "Khoa Phụ sản",
+   "type": "Khoa lâm sàng",
+   "code": "K27"
+  },
+  {
+   "id": "TTHTSS",
+   "name": "Trung tâm hỗ trợ sinh sản",
+   "type": "Trung tâm",
+   "code": "K27.2"
+  },
+  {
+   "id": "YHCT",
+   "name": "Khoa Y học cổ truyền",
+   "type": "Khoa lâm sàng",
+   "code": "K16"
+  },
+  {
+   "id": "TTBND",
+   "name": "Khoa Bệnh nhiệt đới",
+   "type": "Trung tâm",
+   "code": "K11"
+  },
+  {
+   "id": "HHLS",
+   "name": "Khoa Huyết học lâm sàng",
+   "type": "Khoa lâm sàng",
+   "code": "K10"
+  },
+  {
+   "id": "DUOC",
+   "name": "Khoa Dược",
+   "type": "Khoa cận lâm sàng",
+   "code": "K44"
+  },
+  {
+   "id": "KSNK",
+   "name": "Khoa Chống nhiễm khuẩn",
+   "type": "Khoa cận lâm sàng",
+   "code": "K43"
+  },
+  {
+   "id": "DINHDUONG",
+   "name": "Khoa Dinh dưỡng",
+   "type": "Khoa cận lâm sàng",
+   "code": "K45"
+  },
+  {
+   "id": "XN",
+   "name": "Trung tâm Xét nghiệm",
+   "type": "Trung tâm"
+  },
+  {
+   "id": "HUYETHOC",
+   "name": "Khoa Huyết học",
+   "type": "Khoa cận lâm sàng",
+   "code": "K36"
+  },
+  {
+   "id": "VISINH",
+   "name": "Khoa Vi sinh",
+   "type": "Khoa cận lâm sàng",
+   "code": "K38"
+  },
+  {
+   "id": "XQ",
+   "name": "Xquang",
+   "type": "Khoa cận lâm sàng",
+   "code": "K39"
+  },
+  {
+   "id": "TDCN",
+   "name": "Khoa Thăm dò chức năng",
+   "type": "Khoa cận lâm sàng",
+   "code": "K40"
+  },
+  {
+   "id": "K05",
+   "name": "Khoa Nội tiêu hóa",
+   "type": "Khoa lâm sàng",
+   "code": "K05"
+  },
+  {
+   "id": "K08",
+   "name": "Khoa Nội tiết",
+   "type": "Khoa lâm sàng",
+   "code": "K08"
+  },
+  {
+   "id": "K21",
+   "name": "Khoa Ngoại tim mạch lồng ngực",
+   "type": "Khoa lâm sàng",
+   "code": "K21"
+  },
+  {
+   "id": "K48",
+   "name": "Khoa Hồi sức tích cực - Chống độc",
+   "type": "Khoa lâm sàng",
+   "code": "K48"
+  },
+  {
+   "id": "K14",
+   "name": "Khoa Thần kinh",
+   "type": "Khoa lâm sàng",
+   "code": "K14"
+  },
+  {
+   "id": "K19",
+   "name": "Khoa Ngoại tổng hợp",
+   "type": "Khoa lâm sàng",
+   "code": "K19"
+  },
+  {
+   "id": "K24",
+   "name": "Khoa Chấn thương chỉnh hình",
+   "type": "Khoa lâm sàng",
+   "code": "K24"
+  },
+  {
+   "id": "K28",
+   "name": "Khoa Tai - Mũi - Họng",
+   "type": "Khoa lâm sàng",
+   "code": "K28"
+  },
+  {
+   "id": "K35",
+   "name": "Khoa Lọc máu (thận nhân tạo)",
+   "type": "Khoa lâm sàng",
+   "code": "K35"
+  },
+  {
+   "id": "K37",
+   "name": "Khoa Sinh hóa",
+   "type": "Khoa cận lâm sàng",
+   "code": "K37"
+  },
+  {
+   "id": "K42",
+   "name": "Khoa Giải phẫu bệnh",
+   "type": "Khoa cận lâm sàng",
+   "code": "K42"
+  },
+  {
+   "id": "K13",
+   "name": "Khoa Da liễu",
+   "type": "Khoa lâm sàng",
+   "code": "K13"
+  },
+  {
+   "id": "K03",
+   "name": "Khoa Nội A - Lão khoa",
+   "type": "Khoa lâm sàng",
+   "code": "K03"
+  },
+  {
+   "id": "K22",
+   "name": "Khoa Ngoại tiêu hóa",
+   "type": "Khoa lâm sàng",
+   "code": "K22"
+  },
+  {
+   "id": "K29",
+   "name": "Khoa Răng - Hàm - Mặt",
+   "type": "Khoa lâm sàng",
+   "code": "K29"
+  },
+  {
+   "id": "K30",
+   "name": "Khoa Mắt",
+   "type": "Khoa lâm sàng",
+   "code": "K30"
+  },
+  {
+   "id": "K04",
+   "name": "Khoa Nội tim mạch",
+   "type": "Khoa lâm sàng",
+   "code": "K04"
+  },
+  {
+   "id": "K31",
+   "name": "Khoa Phục hồi chức năng",
+   "type": "Khoa lâm sàng",
+   "code": "K31"
+  },
+  {
+   "id": "K20",
+   "name": "Khoa Phẫu thuật thần kinh cột sống",
+   "type": "Khoa lâm sàng",
+   "code": "K20"
+  },
+  {
+   "id": "K34",
+   "name": "Khoa Truyền máu",
+   "type": "Khoa cận lâm sàng",
+   "code": "K34"
+  },
+  {
+   "id": "K06",
+   "name": "Khoa Nội cơ - xương - khớp",
+   "type": "Khoa lâm sàng",
+   "code": "K06"
+  },
+  {
+   "id": "K14.1",
+   "name": "Khoa Thần Kinh",
+   "type": "Khoa lâm sàng",
+   "code": "K14.1"
+  },
+  {
+   "id": "K41",
+   "name": "Khoa Nội soi",
+   "type": "Khoa cận lâm sàng",
+   "code": "K41"
+  },
+  {
+   "id": "K11.2",
+   "name": "Khoa Virut - Ký Sinh Trùng",
+   "type": "Khoa lâm sàng",
+   "code": "K11.2"
+  },
+  {
+   "id": "K11.1",
+   "name": "Khoa Nhiễm Khuẩn Tổng Hợp",
+   "type": "Khoa lâm sàng",
+   "code": "K11.1"
+  },
+  {
+   "id": "K99.2",
+   "name": "Khoa điều trị Covid-19 Bệnh nhân nặng, nguy kịch",
+   "type": "Khoa lâm sàng",
+   "code": "K99.2"
+  },
+  {
+   "id": "K99.3",
+   "name": "Trung tâm hồi sức tích cực số 1",
+   "type": "Trung tâm",
+   "code": "K99.3"
+  },
+  {
+   "id": "K25",
+   "name": "Khoa Bỏng",
+   "type": "Khoa lâm sàng",
+   "code": "K25"
+  },
+  {
+   "id": "K09",
+   "name": "Khoa Dị ứng",
+   "type": "Khoa lâm sàng",
+   "code": "K09"
+  },
+  {
+   "id": "K99",
+   "name": "Khoa điều trị Bệnh Nhân COVID Có Triệu Chứng Nhẹ",
+   "type": "Khoa lâm sàng",
+   "code": "K99"
+  },
+  {
+   "id": "K99.1",
+   "name": "Khoa điều trị Bệnh Nhân COVID Có Triệu Chứng Nhẹ",
+   "type": "Khoa lâm sàng",
+   "code": "K99.1"
+  },
+  {
+   "id": "K14.2",
+   "name": "Trung Tâm Đột Quỵ",
+   "type": "Trung tâm",
+   "code": "K14.2"
+  },
+  {
+   "id": "K24.1",
+   "name": "Khoa Chấn thương chỉnh hình",
+   "type": "Khoa lâm sàng",
+   "code": "K24.1"
+  },
+  {
+   "id": "K24.2",
+   "name": "Phẫu thuật tạo hình thẩm mỹ",
+   "type": "Khoa lâm sàng",
+   "code": "K24.2"
+  },
+  {
+   "id": "K27.1",
+   "name": "Khoa Phụ sản",
+   "type": "Khoa lâm sàng",
+   "code": "K27.1"
+  },
+  {
+   "id": "K04.1",
+   "name": "Khoa Nội tim mạch 1",
+   "type": "Khoa lâm sàng",
+   "code": "K04.1"
+  },
+  {
+   "id": "K04.2",
+   "name": "Khoa Nội tim mạch 2",
+   "type": "Khoa lâm sàng",
+   "code": "K04.2"
+  },
+  {
+   "id": "K17",
+   "name": "Khoa Lão học",
+   "type": "Khoa lâm sàng",
+   "code": "K17"
+  },
+  {
+   "id": "K51",
+   "name": "Trung tâm Đột quỵ",
+   "type": "Trung tâm",
+   "code": "K51"
+  },
+  {
+   "id": "K52",
+   "name": "Khoa Phẫu thuật thẩm mỹ",
+   "type": "Khoa lâm sàng",
+   "code": "K52"
+  }
+ ],
+ "assign": {
+  "1.1.1": {
+   "lead": "HCQT",
+   "coop": [
+    "CSHT",
+    "CTXH",
+    "CNTT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Biển hiệu, sơ đồ tổng thể, đánh số cổng/tòa nhà/buồng; quầy đón tiếp có NVYT trực; M3: chỉ dẫn thông minh (kiosk, QR, app, Wi-Fi)"
+  },
+  "1.1.2": {
+   "lead": "KKB",
+   "coop": [
+    "DIEUDUONG",
+    "HCQT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Phòng/sảnh chờ đủ ghế theo giờ cao điểm, quạt/điều hòa 22–28°C; khu chờ riêng NB truyền nhiễm hô hấp; NV hỗ trợ vận chuyển NB cấp I–II"
+  },
+  "1.1.3": {
+   "lead": "KKB",
+   "coop": [
+    "KHTH",
+    "CNTT",
+    "QLCL"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Sơ đồ quy trình khám (BHYT/không BHYT), đăng ký bằng căn cước; công bố cam kết thời gian chờ từng phân đoạn, biểu đồ thời gian chờ; đo tự động bằng CNTT"
+  },
+  "1.1.4": {
+   "lead": "CAPCUU",
+   "coop": [
+    "KHTH",
+    "HSTC",
+    "DUOC"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Cấp cứu 24/24, “báo động đỏ” nội viện – ngoại viện; máy theo dõi liên tục tại Cấp cứu/HSTC; phân loại cấp cứu; thời gian lưu Cấp cứu TB ≤ 6 giờ (M3)"
+  },
+  "1.1.5": {
+   "lead": "KKB",
+   "coop": [
+    "CNTT"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Quy định khám theo thứ tự, đối tượng ưu tiên; phân luồng chủ động; số thứ tự điện tử, minh bạch"
+  },
+  "1.1.6": {
+   "lead": "XN",
+   "coop": [
+    "XQ",
+    "TDCN",
+    "KHTH"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Hướng dẫn, sắp xếp CLS theo trình tự; danh mục CLS tối thiểu cho bệnh thường gặp (công khai); theo dõi tỷ lệ trả kết quả đúng hẹn"
+  },
+  "1.2.1": {
+   "lead": "DIEUDUONG",
+   "coop": [
+    "CSHT"
+   ],
+   "coopNote": "các khoa LS",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Khu nội trú an toàn; phân buồng, chuẩn hóa giường; giường hiện đại; đánh giá môi trường nội trú"
+  },
+  "1.2.2": {
+   "lead": "HCQT",
+   "coop": [
+    "KSNK",
+    "CSHT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Buồng vệ sinh tối thiểu 1/12–29 giường (từng khoa), riêng nam/nữ; giám sát vệ sinh thường xuyên"
+  },
+  "1.2.3": {
+   "lead": "KSNK",
+   "coop": [
+    "DIEUDUONG",
+    "HCQT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Quần áo NB thay ít nhất cách nhật; chăn ga gối tối thiểu hằng tuần, thay ngay khi bẩn; quản lý đồ vải"
+  },
+  "1.2.4": {
+   "lead": "HCQT",
+   "coop": [
+    "CTXH"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 3,
+   "focus": "Chiếu sáng, nước uống/nước nóng, phòng tắm nóng lạnh, điều hòa buồng bệnh, PHCN, chỗ nghỉ người nhà; cửa hàng tiện lợi trong khuôn viên (M3)"
+  },
+  "1.2.5": {
+   "lead": "CSHT",
+   "coop": [
+    "CTXH",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Lối đi, nhà vệ sinh, thang cho người khuyết tật; xe lăn thường trực KKB và mỗi khoa"
+  },
+  "1.3.1": {
+   "lead": "HCQT",
+   "coop": [
+    "KSNK",
+    "CONGDOAN"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Môi trường xanh – sạch – đẹp, không khói thuốc (100% NVYT ký cam kết); đánh giá môi trường hằng năm"
+  },
+  "1.3.2": {
+   "lead": "DIEUDUONG",
+   "coop": [
+    "QLCL",
+    "HCQT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Khoa phòng ngăn nắp, tủ đồ NB; triển khai 5S ≥ 50% khu vực (M2)"
+  },
+  "1.4.1": {
+   "lead": "KHTH",
+   "coop": [
+    "DIEUDUONG"
+   ],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Cung cấp thông tin, cam kết đồng ý; “Phiếu tóm tắt thông tin điều trị” ≥ 5 bệnh thường gặp/khoa; NB tham gia quyết định"
+  },
+  "1.4.2": {
+   "lead": "KHTH",
+   "coop": [
+    "CNTT",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Riêng tư khi khám, thủ thuật (bình phong, buồng riêng); khoảng cách giường ≥ 1 m; bảo mật thông tin NB"
+  },
+  "1.4.3": {
+   "lead": "TCKT",
+   "coop": [
+    "CNTT",
+    "KKB"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Công khai giá; thu viện phí chính xác; tư vấn chi phí; thanh toán không tiền mặt, cải tiến trải nghiệm thanh toán"
+  },
+  "1.4.4": {
+   "lead": "CTXH",
+   "coop": [
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Chuẩn hóa hoạt động CTXH, kết nối nguồn lực hỗ trợ; báo cáo hằng năm; đào tạo NVYT nhận diện nhu cầu CTXH"
+  },
+  "1.4.5": {
+   "lead": "CTXH",
+   "coop": [
+    "QLCL",
+    "HCQT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Đường dây nóng 24/24 (không để quá 30 phút mất liên lạc); quy trình tiếp nhận – xử lý – phản hồi; phân tích ý kiến để cải tiến"
+  },
+  "1.4.6": {
+   "lead": "QLCL",
+   "coop": [
+    "CTXH",
+    "CNTT"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Khảo sát hài lòng định kỳ có phương pháp; dùng kết quả cải tiến; hệ thống quản lý trải nghiệm NB (M3)"
+  },
+  "2.1.1": {
+   "lead": "QLCL",
+   "coop": [
+    "DIEUDUONG",
+    "CNTT"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Định danh NB bằng ≥ 2 thông số (không dùng số giường/phòng); vòng đeo tay/mã vạch; rà soát hằng năm"
+  },
+  "2.1.2": {
+   "lead": "DIEUDUONG",
+   "coop": [
+    "KHTH",
+    "QLCL"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Bàn giao chuẩn hóa (SBAR…); y lệnh miệng ghi nhận ≤ 24 giờ; đánh giá hiệu quả trao đổi thông tin"
+  },
+  "2.1.3": {
+   "lead": "XN",
+   "coop": [
+    "XQ",
+    "TDCN",
+    "KHTH"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Danh mục giá trị báo động CLS; quy trình thông báo & ghi nhận; đánh giá hằng năm"
+  },
+  "2.1.4": {
+   "lead": "DUOC",
+   "coop": [
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 1,
+   "focus": "Danh mục thuốc nguy cơ cao, LASA cập nhật hằng năm (HĐT&ĐT duyệt); lưu trữ tách biệt, kiểm tra kép"
+  },
+  "2.1.5": {
+   "lead": "DIEUDUONG",
+   "coop": [
+    "CSHT",
+    "QLCL"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Rà soát vị trí nguy cơ trượt ngã hằng năm; lan can ≥ 1,40 m; sàng lọc nguy cơ ngã từng NB; phân tích sự cố té ngã"
+  },
+  "2.1.6": {
+   "lead": "GMHS",
+   "coop": [],
+   "coopNote": "các khoa có thủ thuật an thần",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Quy định gây mê – an thần; đánh giá trước an thần theo tiêu chí tối thiểu; theo dõi hồi tỉnh; quản lý dịch vụ gây mê thuê ngoài (nếu có)"
+  },
+  "2.1.7": {
+   "lead": "GMHS",
+   "coop": [
+    "KHTH"
+   ],
+   "coopNote": "các khoa Ngoại",
+   "leader": "u-ngoc",
+   "priority": 1,
+   "focus": "Đánh giá tiền phẫu, đánh dấu vị trí, checklist an toàn PT; kế hoạch hậu phẫu ≤ 24 giờ; quản lý thiết bị cấy ghép"
+  },
+  "2.2.1": {
+   "lead": "KHTH",
+   "coop": [
+    "DIEUDUONG"
+   ],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "ĐD đánh giá ban đầu ≤ 8 giờ, BS ≤ 24 giờ sau nhập viện; BS đánh giá lại ≥ 1 lần/ngày; tái đánh giá có hệ thống"
+  },
+  "2.2.2": {
+   "lead": "DIEUDUONG",
+   "coop": [
+    "KHTH"
+   ],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Phân cấp chăm sóc; kế hoạch điều trị – chăm sóc cá thể hóa ≤ 24 giờ; quản lý kỹ thuật nguy cơ cao"
+  },
+  "2.2.3": {
+   "lead": "DIEUDUONG",
+   "coop": [
+    "CTXH"
+   ],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Tư vấn GDSK trong điều trị và trước ra viện; chuẩn hóa tài liệu; đo hiệu quả GDSK"
+  },
+  "2.2.4": {
+   "lead": "HSTC",
+   "coop": [
+    "CAPCUU",
+    "KHTH",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Tiêu chí vào/ra HSTC; cảnh báo sớm MEWS/PEWS; cấp cứu ngừng tuần hoàn mọi khu vực (nâng cao ≤ 5 phút); M3: sàng lọc nguy cơ tự tử, quản lý đau, chăm sóc cuối đời"
+  },
+  "2.3.1": {
+   "lead": "DINHDUONG",
+   "coop": [
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Khoa Dinh dưỡng đủ nhân lực; lãnh đạo khoa có bằng/chứng chỉ DD ≥ 6 tháng; triển khai ≥ 60% kỹ thuật DD lâm sàng"
+  },
+  "2.3.2": {
+   "lead": "DINHDUONG",
+   "coop": [
+    "HCQT",
+    "KSNK"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "CSVC khoa DD, bếp ăn một chiều, ATTP; bếp đủ năng lực phục vụ 100% NB; đào tạo DD bệnh lý cho 100% BS (M3)"
+  },
+  "2.3.3": {
+   "lead": "DINHDUONG",
+   "coop": [],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Sàng lọc nguy cơ SDD mọi NB nội trú ≤ 24 giờ; tỷ lệ đánh giá đúng ≥ 60% (M1), ≥ 80% (M2)"
+  },
+  "2.3.4": {
+   "lead": "DINHDUONG",
+   "coop": [],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 3,
+   "focus": "Tài liệu tư vấn chế độ ăn ≥ 3 bệnh; ≥ 80% khoa LS có tài liệu/truyền thông trực quan"
+  },
+  "2.3.5": {
+   "lead": "DINHDUONG",
+   "coop": [
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Suất ăn bệnh lý; ≥ 60% NB nội trú đúng chế độ (M2), ≥ 80% (M3) có theo dõi dung nạp"
+  },
+  "2.4.1": {
+   "lead": "DUOC",
+   "coop": [
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "Cơ cấu khoa Dược đủ bộ phận (dược lâm sàng, thống kê, kho…); 100% NV dược ≥ 12 tiết ĐTLT/năm; quy hoạch kế cận"
+  },
+  "2.4.2": {
+   "lead": "DUOC",
+   "coop": [
+    "KHTH"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "HĐT&ĐT họp tối thiểu hằng quý; phân tích ABC/VEN, kinh tế dược; đánh giá hệ thống quản lý thuốc hằng năm"
+  },
+  "2.4.3": {
+   "lead": "DUOC",
+   "coop": [
+    "CSHT"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "Kho dược đạt điều kiện (theo dõi nhiệt độ/độ ẩm hằng ngày); nhà thuốc trong BV; quy trình kỹ thuật dược"
+  },
+  "2.4.4": {
+   "lead": "DUOC",
+   "coop": [
+    "DAUTHAU",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 1,
+   "focus": "Cung ứng đủ, kịp thời; dán nhãn thuốc chuẩn bị/pha chế theo quy định; cấp phát an toàn, truy xuất"
+  },
+  "2.4.5": {
+   "lead": "DUOC",
+   "coop": [
+    "KHTH",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 1,
+   "focus": "Y lệnh đủ thông tin tối thiểu; dược sĩ thẩm định đơn/y lệnh trước cấp phát; đối soát khi thực hiện; tập huấn ≥ 2 lần/năm"
+  },
+  "2.4.6": {
+   "lead": "DUOC",
+   "coop": [
+    "QLCL"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 1,
+   "focus": "Báo cáo ADR đủ thông tin ≥ 80%; quy trình xử lý sai sót thuốc; bản tin thông tin thuốc ≥ 2 số/năm"
+  },
+  "2.4.7": {
+   "lead": "DUOC",
+   "coop": [
+    "VISINH",
+    "KSNK",
+    "HSTC"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 1,
+   "focus": "Nhóm quản lý sử dụng kháng sinh (AMS) đa chuyên khoa; rà soát kháng sinh sau 48–72 giờ; antibiogram hằng năm"
+  },
+  "3.1.1": {
+   "lead": "KHTH",
+   "coop": [
+    "DAOTAO"
+   ],
+   "coopNote": "các khoa",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Kỹ thuật mới (BV cấp chuyên sâu): ≥ 3 KT mới/năm trong đó ≥ 1 KT đặc biệt (M1); ≥ 5 KT/≥ 3 đặc biệt (M2); ≥ 7 KT/≥ 5 đặc biệt (M3); áp dụng thường quy > 50% / > 70%"
+  },
+  "3.1.2": {
+   "lead": "KHTH",
+   "coop": [
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "100% khoa LS có tài liệu QTKT; bảng kiểm giám sát ≥ 5 QTKT điều dưỡng + 5 QTKT bác sĩ"
+  },
+  "3.1.3": {
+   "lead": "KHTH",
+   "coop": [
+    "HDKHKT"
+   ],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "HDCĐĐT ≥ 10 bệnh thường gặp: ≥ 60% khoa (M1), > 80% (M2), 100% (M3); HD chăm sóc điều dưỡng 100% khoa (M2); ≥ 1 HD dựa y học chứng cứ"
+  },
+  "3.1.4": {
+   "lead": "KHTH",
+   "coop": [
+    "DUOC",
+    "QLCL"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Bình bệnh án ≥ 1 lần/tháng; bình đơn thuốc KKB ≥ 1 lần/tháng; giám sát tuân thủ phác đồ, công bố kết quả; giám sát HSBA bằng hệ thống số (M3)"
+  },
+  "3.2.1": {
+   "lead": "KSNK",
+   "coop": [
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Hội đồng KSNK họp ≥ 3 tháng/lần; lãnh đạo khoa KSNK chứng chỉ ≥ 3 tháng; ≥ 50% mạng lưới có chứng chỉ KSNK"
+  },
+  "3.2.2": {
+   "lead": "KSNK",
+   "coop": [],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Ban hành quy trình KSNK cốt lõi; khử khuẩn – tiệt khuẩn, đồ vải, vệ sinh môi trường, an toàn sinh học PXN"
+  },
+  "3.2.3": {
+   "lead": "KSNK",
+   "coop": [
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Phương tiện vệ sinh tay đầy đủ; giám sát tuân thủ; phong trào và can thiệp cải tiến dựa dữ liệu"
+  },
+  "3.2.4": {
+   "lead": "KSNK",
+   "coop": [
+    "VISINH",
+    "HSTC"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Giám sát NKBV (hô hấp, tiết niệu, catheter, vết mổ, đa kháng); phân tích, đánh giá nguy cơ hằng năm"
+  },
+  "3.2.5": {
+   "lead": "KSNK",
+   "coop": [
+    "HCQT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Quản lý chất thải y tế theo quy định; kiểm soát lây nhiễm; giảm thải, phát triển bền vững"
+  },
+  "3.3.1": {
+   "lead": "XN",
+   "coop": [
+    "CNTT",
+    "CSHT"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "CSVC, TTB xét nghiệm; mở rộng kỹ thuật; LIS kết nối HIS; quản lý thuốc thử, vật tư"
+  },
+  "3.3.2": {
+   "lead": "XN",
+   "coop": [
+    "QLCL"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Nội kiểm, ngoại kiểm, POCT, XN gửi ngoài; M3: ≥ 2 chuyên khoa XN đạt mức 4 (QĐ 2429) hoặc ISO 15189"
+  },
+  "3.3.3": {
+   "lead": "HUYETHOC",
+   "coop": [
+    "HHLS",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Phân công người chịu trách nhiệm kho máu; quy trình truyền máu bắt buộc; đào tạo NV được phép truyền máu; giám sát biến cố truyền máu (haemovigilance)"
+  },
+  "3.3.4": {
+   "lead": "XQ",
+   "coop": [
+    "CSHT"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Tuân thủ pháp lý an toàn bức xạ; chương trình an toàn điện quang; đảm bảo chất lượng CĐHA"
+  },
+  "3.3.5": {
+   "lead": null,
+   "coop": [],
+   "coopNote": "Khoa liên quan (nếu có)",
+   "leader": "u-phuong",
+   "priority": 3,
+   "focus": "(Chỉ áp dụng nếu BV có y học hạt nhân) an toàn phóng xạ, kiểm tra liều dược chất phóng xạ ±20%"
+  },
+  "3.4.1": {
+   "lead": "DAOTAO",
+   "coop": [],
+   "coopNote": "các khoa",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "Quản lý học viên/sinh viên thực hành; đào tạo định hướng bắt buộc (an toàn NB, KSNK, IPSG); báo cáo 6 tháng/lần với trường liên kết"
+  },
+  "3.4.2": {
+   "lead": "DAOTAO",
+   "coop": [
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "Kế hoạch ĐTLT; NVYT đạt yêu cầu ĐTLT tối thiểu theo quy định; đánh giá hiệu quả đào tạo"
+  },
+  "3.4.3": {
+   "lead": "DAOTAO",
+   "coop": [],
+   "coopNote": "các khoa",
+   "leader": "u-hoa",
+   "priority": 3,
+   "focus": "Kế hoạch chuyển giao kỹ thuật cho tuyến dưới; giám sát sau chuyển giao; đánh giá hiệu quả, bền vững"
+  },
+  "3.5.1": {
+   "lead": "DAOTAO",
+   "coop": [
+    "HDKHKT"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 3,
+   "focus": "Hệ thống quản lý NCKH; ứng dụng kết quả; M3: ≥ 1 bài báo quốc tế có bình duyệt"
+  },
+  "3.5.2": {
+   "lead": "DAOTAO",
+   "coop": [],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 3,
+   "focus": "Hội đồng đạo đức; bảo vệ người tham gia nghiên cứu; hợp đồng nhà tài trợ; giám sát nghiên cứu nguy cơ cao"
+  },
+  "4.1.1": {
+   "lead": "BGD",
+   "coop": [
+    "KHTH",
+    "TCKT"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Chiến lược, kế hoạch phát triển có mục tiêu, lộ trình, nguồn lực; đánh giá và điều chỉnh"
+  },
+  "4.1.2": {
+   "lead": "HCQT",
+   "coop": [
+    "TCCB",
+    "THANHTRA"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Tiếp nhận, phân công xử lý văn bản (iOffice); rà soát tiến độ ≥ 6 tháng/lần; đánh giá tuân thủ pháp luật hằng năm"
+  },
+  "4.1.3": {
+   "lead": "TCCB",
+   "coop": [],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Tiêu chuẩn vị trí quản lý; ≥ 60% (M1)/≥ 80% (M2) quản lý có chứng chỉ QLBV; ≥ 80% giao tiếp tiếng Anh; đánh giá 360° (M3)"
+  },
+  "4.1.4": {
+   "lead": "TCCB",
+   "coop": [
+    "DANGUY"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Quy hoạch cán bộ; kế hoạch phát triển cá nhân cho kế cận; ≥ 80% bổ nhiệm mới từ nguồn quy hoạch (M3)"
+  },
+  "4.1.5": {
+   "lead": "BGD",
+   "coop": [
+    "QLCL"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 1,
+   "focus": "Chương trình chất lượng – an toàn NB có nguồn lực; văn hóa báo cáo không trừng phạt; Safety Walk ≥ 12 lần/năm (M3)"
+  },
+  "4.2.1": {
+   "lead": "TCCB",
+   "coop": [],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Kế hoạch phát triển nhân lực có chỉ số; đạt ≥ 80% chỉ số kế hoạch (M2)"
+  },
+  "4.2.2": {
+   "lead": "TCCB",
+   "coop": [],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Đề án vị trí việc làm, cơ cấu chức danh; mô tả công việc cập nhật ≤ 2 năm/lần"
+  },
+  "4.2.3": {
+   "lead": "TCCB",
+   "coop": [
+    "KHTH",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 1,
+   "focus": "Theo dõi tỷ số BS/giường, ĐD/giường, DS/giường…; trực đêm không dày hơn 3 ngày/lần; không trực 24/24 tại HSCC, GMHS, HSTC, sơ sinh; ca kíp"
+  },
+  "4.2.4": {
+   "lead": "DIEUDUONG",
+   "coop": [
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Hội đồng điều dưỡng (> 50% là ĐD trưởng) họp hằng quý; ĐD trưởng sau đại học ≥ 30% (M1)/≥ 60% (M2); chứng chỉ QL ≥ 60%/≥ 80%; ≥ 10 chỉ số chất lượng chăm sóc"
+  },
+  "4.3.1": {
+   "lead": "TCCB",
+   "coop": [
+    "KHTH"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 1,
+   "focus": "Hồ sơ năng lực từng người hành nghề, xác minh nguồn gốc; giao phạm vi hành nghề (privileging); đánh giá thực hành chuyên môn liên tục (OPPE/FPPE)"
+  },
+  "4.3.2": {
+   "lead": "TCCB",
+   "coop": [
+    "CTXH",
+    "CONGDOAN"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "≥ 2 lớp giao tiếp, ứng xử, y đức/năm; > 50% NVYT được tập huấn (M2); đánh giá hành vi"
+  },
+  "4.3.3": {
+   "lead": "TCCB",
+   "coop": [
+    "DAOTAO"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Chính sách đào tạo – sử dụng – giữ chân; BS chuyển công tác < 5%/năm; ≥ 90% người được BV cử đi học quay về"
+  },
+  "4.4.1": {
+   "lead": "TCKT",
+   "coop": [
+    "TCCB",
+    "CONGDOAN"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Quy chế chi tiêu nội bộ (lấy ý kiến hội nghị CCVC); tiêu chí nâng lương trước hạn; thí điểm chi trả thu nhập tăng thêm theo kết quả công việc (M2)"
+  },
+  "4.4.2": {
+   "lead": "HCQT",
+   "coop": [
+    "KSNK",
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Điều kiện làm việc, PTBVCN, trang phục phân biệt chức danh; quan trắc môi trường lao động; hỗ trợ bảo hiểm trách nhiệm nghề nghiệp"
+  },
+  "4.4.3": {
+   "lead": "TCCB",
+   "coop": [
+    "CONGDOAN",
+    "KSNK"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Khám sức khỏe NV; kiểm soát phơi nhiễm; phòng ngừa kiệt sức, sức khỏe tinh thần; phòng chống bạo lực với NVYT"
+  },
+  "4.4.4": {
+   "lead": "TCCB",
+   "coop": [
+    "CONGDOAN",
+    "DAOTAO"
+   ],
+   "coopNote": "",
+   "leader": "u-gd",
+   "priority": 2,
+   "focus": "Sinh hoạt khoa học ≥ 3 tháng/lần; khen thưởng minh bạch; khảo sát hài lòng NVYT"
+  },
+  "5.1.1": {
+   "lead": "KHTH",
+   "coop": [
+    "CNTT"
+   ],
+   "coopNote": "các khoa LS",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "HSBA có ≥ 2 thông tin định danh; ghi chép đầy đủ, kịp thời; giám sát chất lượng HSBA; HSBA điện tử toàn diện, chữ ký số"
+  },
+  "5.1.2": {
+   "lead": "KHTH",
+   "coop": [
+    "CNTT"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "Quy định quản lý HSBA giấy & điện tử; lưu trữ, sao lưu, phục hồi, nhật ký truy cập"
+  },
+  "5.1.3": {
+   "lead": "KHTH",
+   "coop": [
+    "CNTT"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "Chuẩn hóa thuật ngữ, mã hóa ICD; kiểm tra mã hóa định kỳ; tích hợp danh mục mã hóa vào HIS/EMR"
+  },
+  "5.2.1": {
+   "lead": "CNTT",
+   "coop": [
+    "KHTH",
+    "TCKT"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "HIS quản lý đủ nghiệp vụ (NB, CLS, dược, VTYT, viện phí, BHYT, TTB); quản trị dữ liệu, an toàn thông tin; đánh giá rủi ro dữ liệu hằng năm"
+  },
+  "5.2.2": {
+   "lead": "CNTT",
+   "coop": [
+    "KHTH",
+    "KKB"
+   ],
+   "coopNote": "",
+   "leader": "u-hoa",
+   "priority": 2,
+   "focus": "Kế hoạch chuyển đổi số; số hóa điểm tiếp xúc NB (đặt lịch, thanh toán, trả kết quả…); tích hợp hệ thống; quản trị công nghệ nâng cao (AI)"
+  },
+  "6.1.1": {
+   "lead": "QLCL",
+   "coop": [
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Hội đồng QLCL họp hằng quý; mạng lưới QLCL mỗi khoa/phòng ≥ 1 người; ≥ 1 NV chuyên trách; ≥ 80% (M2)/100% (M3) NV QLCL và mạng lưới có chứng chỉ"
+  },
+  "6.1.2": {
+   "lead": "QLCL",
+   "coop": [],
+   "coopNote": "các khoa/phòng",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Khoa/phòng xây dựng mục tiêu chất lượng (OKR): ≥ 60% (M1), ≥ 80% (M2); khảo sát văn hóa an toàn ≥ 70% NV, 2 năm/lần (M3)"
+  },
+  "6.2.1": {
+   "lead": "QLCL",
+   "coop": [],
+   "coopNote": "các khoa/phòng",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Báo cáo sự cố y khoa tại 100% khoa/phòng; phân tích hằng quý, phản hồi; rà soát hệ thống báo cáo hằng năm"
+  },
+  "6.2.2": {
+   "lead": "QLCL",
+   "coop": [
+    "KHTH",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Phân tích tỷ lệ sự cố theo lĩnh vực; bản tin an toàn ≥ 2 lần/năm; RCA mọi sự cố nghiêm trọng trong 30 ngày"
+  },
+  "6.2.3": {
+   "lead": "QLCL",
+   "coop": [],
+   "coopNote": "các khoa/phòng",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Rà soát rủi ro ≥ 6 tháng/lần; sổ đăng ký rủi ro ưu tiên; FMEA ≥ 1 quy trình (M3)"
+  },
+  "6.3.1": {
+   "lead": "QLCL",
+   "coop": [
+    "CNTT"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Kế hoạch QLCL có ≥ 5 chỉ số chất lượng; > 60% (M1)/100% (M2) khoa/phòng có ≥ 1 chỉ số; phân tích, đối chuẩn"
+  },
+  "6.3.2": {
+   "lead": "QLCL",
+   "coop": [],
+   "coopNote": "các khoa/phòng",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "≥ 3 đề án cải tiến/năm, mỗi đề án có chỉ số quy trình và đầu ra; ≥ 60% (M2)/≥ 80% (M3) khoa tham gia; cập nhật kế hoạch hằng quý"
+  },
+  "6.3.3": {
+   "lead": "QLCL",
+   "coop": [],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 3,
+   "focus": "Báo cáo chất lượng đúng hạn cho cơ quan quản lý; tham gia xây dựng công cụ, chia sẻ kinh nghiệm"
+  },
+  "7.1.1": {
+   "lead": "CSHT",
+   "coop": [
+    "HCQT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Hồ sơ pháp lý công trình; phân công quản lý CSHT; bảo trì chủ động; quản lý dựa dữ liệu"
+  },
+  "7.1.2": {
+   "lead": "HCQT",
+   "coop": [
+    "CSHT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Bảo vệ 24/24 tại vị trí trọng yếu; thẻ nhận diện, thẻ thăm bệnh; camera có người theo dõi; kiểm soát ra vào riêng khu Nhi/Sơ sinh/Sản; đội phản ứng nhanh; phối hợp Công an"
+  },
+  "7.1.3": {
+   "lead": "HCQT",
+   "coop": [
+    "CSHT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 1,
+   "focus": "Hồ sơ PCCC theo pháp luật; hệ thống PCCC vận hành; diễn tập; kiểm soát nguy cơ cháy nổ (khí y tế, điện)"
+  },
+  "7.1.4": {
+   "lead": "KSNK",
+   "coop": [
+    "HCQT",
+    "DUOC",
+    "XN"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Danh mục vật liệu nguy hại, SDS; bộ xử lý tràn đổ; diễn tập tràn đổ hằng năm"
+  },
+  "7.1.5": {
+   "lead": "CSHT",
+   "coop": [
+    "KSNK"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Ban An toàn môi trường BV, bảng kiểm an toàn CSHT; đánh giá và kiểm soát rủi ro khi sửa chữa, cải tạo, xây dựng"
+  },
+  "7.1.6": {
+   "lead": "KHTH",
+   "coop": [
+    "HCQT",
+    "CSHT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Kế hoạch ứng phó thảm họa, duy trì hoạt động liên tục; diễn tập hằng năm; thích ứng biến đổi khí hậu, giảm vật tư (≥ 3 lĩnh vực)"
+  },
+  "7.2.1": {
+   "lead": "CSHT",
+   "coop": [
+    "DAUTHAU"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Danh mục, lý lịch TTB; kiểm định, hiệu chuẩn; bảo trì phòng ngừa; xử lý thu hồi, sự cố TTB; M3: chương trình an toàn laser, dao mổ điện"
+  },
+  "7.2.2": {
+   "lead": "CSHT",
+   "coop": [
+    "HCQT"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Hệ thống điện, nước, khí y tế, thang máy, HVAC: giám sát vận hành, nguồn dự phòng, ứng phó sự cố"
+  },
+  "8.1.1": {
+   "lead": "SAN",
+   "coop": [
+    "TTHTSS",
+    "NHI",
+    "TCCB"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Hộ sinh cử nhân ≥ 30% (M1)/≥ 50% (M2); ≥ 80% BS sản ĐTLT; trưởng/phó khoa sản CKII hoặc TS (M2)"
+  },
+  "8.1.2": {
+   "lead": "SAN",
+   "coop": [
+    "CTXH"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 3,
+   "focus": "Truyền thông sức khỏe sinh sản, chăm sóc trước – sau sinh; lớp tiền sản; đánh giá hiệu quả"
+  },
+  "8.1.3": {
+   "lead": "SAN",
+   "coop": [
+    "NHI",
+    "DIEUDUONG"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "Da kề da – cắt rốn chậm – bú sớm: ≥ 20% (M1), ≥ 60% (M2), ≥ 80% (M3) ca sinh thường; bú mẹ hoàn toàn ≥ 20/60/80%; mẹ con nằm cùng ≥ 60/80%"
+  },
+  "8.2.1": {
+   "lead": "NHI",
+   "coop": [
+    "TCCB",
+    "KHTH"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 2,
+   "focus": "ĐD nhi cử nhân ≥ 30%; ĐD có đào tạo nhi ≥ 50% (M1)/≥ 80% (M2); trưởng/phó khoa nhi CKII/TS; giường nhi ≥ 10% tổng giường BV đa khoa (M2)"
+  },
+  "8.3.1": {
+   "lead": "HSTC",
+   "coop": [
+    "HSTCNK",
+    "CHONGDOC"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 1,
+   "focus": "Khoa HSTC chuyên trách, ca kíp; gói phòng ngừa nhiễm khuẩn thiết bị xâm lấn; vận động sớm; HSTC ≥ 10 giường (M3)"
+  },
+  "8.4.1": {
+   "lead": "TTBND",
+   "coop": [
+    "KSNK",
+    "KHTH"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Đầu mối chuyên khoa truyền nhiễm; phối hợp CDC tỉnh, đáp ứng dịch"
+  },
+  "8.4.2": {
+   "lead": "TTBND",
+   "coop": [
+    "KKB",
+    "CAPCUU",
+    "KSNK"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 1,
+   "focus": "Bộ sàng lọc hội chứng tại điểm tiếp nhận; phân luồng, cách ly theo đường lây; chuyển tuyến an toàn"
+  },
+  "8.4.3": {
+   "lead": "TTBND",
+   "coop": [
+    "VISINH"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Phác đồ truyền nhiễm cập nhật hằng năm; chẩn đoán điều trị liên chuyên khoa; đo kết quả lâm sàng"
+  },
+  "8.4.4": {
+   "lead": "TTBND",
+   "coop": [
+    "DUOC"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 3,
+   "focus": "(Nếu có tiêm chủng) điều kiện pháp lý, dây chuyền lạnh, xử trí phản ứng sau tiêm"
+  },
+  "8.4.5": {
+   "lead": "TTBND",
+   "coop": [
+    "KSNK"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 2,
+   "focus": "Tư vấn xét nghiệm HIV, bảo mật, không kỳ thị; PEP 24/7; điều trị ARV liên tục, chỉ số tải lượng vi rút"
+  },
+  "8.4.6": {
+   "lead": "TTBND",
+   "coop": [
+    "NOIHH",
+    "KSNK"
+   ],
+   "coopNote": "",
+   "leader": "u-tram",
+   "priority": 1,
+   "focus": "Sàng lọc, cách ly lao/bệnh hô hấp lây truyền; cách ly hô hấp/khu thông khí phù hợp; phân tích chậm chẩn đoán, phơi nhiễm"
+  },
+  "8.5.1": {
+   "lead": "YHCT",
+   "coop": [
+    "DUOC"
+   ],
+   "coopNote": "",
+   "leader": "u-phuong",
+   "priority": 3,
+   "focus": "CSVC khoa YHCT, kho dược liệu, khu bào chế; quy trình kỹ thuật YHCT"
+  },
+  "8.6.1": {
+   "lead": "NTTN",
+   "coop": [
+    "NOITHAN",
+    "HUYETHOC",
+    "XN",
+    "GMHS"
+   ],
+   "coopNote": "",
+   "leader": "u-ngoc",
+   "priority": 1,
+   "focus": "Chương trình ghép (thận): cơ cấu, điều phối ghép, nhóm đa chuyên khoa; đánh giá tương hợp; truy xuất nguồn gốc; theo dõi tỷ lệ sống, thải ghép"
+  },
+  "8.6.2": {
+   "lead": "NTTN",
+   "coop": [
+    "CTXH",
+    "NOITHAN"
+   ],
+   "coopNote": "",
+   "leader": "u-ngoc",
+   "priority": 1,
+   "focus": "Người hiến sống: tự nguyện, ≥ 18 tuổi, người bảo vệ quyền lợi độc lập; đánh giá y khoa – tâm lý; theo dõi sau hiến"
+  }
+ }
+}

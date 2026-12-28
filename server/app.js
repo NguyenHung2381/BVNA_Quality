@@ -1,0 +1,313 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import express from 'express'
+import { canManageAll, canManageOrg, canManagePerson, canViewAll } from '../frontend/src/lib/perm.js'
+import { initialState } from '../frontend/src/lib/initial.js'
+import { COLLECTIONS, recordKey, toRecords, trace } from '../frontend/src/lib/records.js'
+import { isScoring } from '../frontend/src/lib/rules.js'
+import { descendantsOf } from '../frontend/src/lib/taskflow.js'
+import { viewOf } from '../frontend/src/lib/view.js'
+import { canSwitch, changePassword, hashPassword, login, logout, normUsername, requireUser, switchUser, validPassword } from './auth.js'
+import { loadRecords, pool, put, upsert, writeTx } from './db.js'
+import { HttpError, check } from './policy.js'
+
+const isObject = (x) => !!x && typeof x === 'object' && !Array.isArray(x)
+const admin = (req, res, next) => {
+  if (!canManageAll(req.user)) throw new HttpError(403, 'Chỉ Phòng QLCL / Ban Giám đốc được thực hiện')
+  next()
+}
+const orgAdmin = (req, res, next) => {
+  if (!canManageOrg(req.user)) throw new HttpError(403, 'Chỉ quản trị hệ thống, Phòng QLCL / Ban Giám đốc được thực hiện')
+  next()
+}
+const addActivity = (db, userId, text, link, op = null, changes = null) =>
+  db.query('insert into activity (user_id, text, link, op, changes) values ($1, $2, $3, $4, $5)', [userId, text, link, op, changes?.length ? JSON.stringify(changes) : null])
+
+// Lần chạy đầu: nạp đơn vị, nhân sự, lộ trình mặc định và tạo tài khoản admin gắn với Phòng QLCL
+export const seed = (password) =>
+  writeTx(async (db) => {
+    if ((await db.query('select 1 from accounts limit 1')).rowCount) return
+    if (!password) throw new Error('Cơ sở dữ liệu chưa có tài khoản: đặt ADMIN_PASSWORD (từ 8 ký tự) trong server/.env')
+    const s = initialState()
+    await upsert(db, toRecords(s), null)
+    await db.query('insert into accounts values ($1, $2, $3)', [s.currentUserId, 'admin', await hashPassword(validPassword(password))])
+  })
+
+function parseChanges(body) {
+  const list = body?.changes
+  if (!Array.isArray(list) || !list.length || list.length > 5000) throw new HttpError(400, 'changes phải là mảng có từ 1 đến 5000 phần tử')
+  const seen = new Set()
+  for (const c of list) {
+    if (!isObject(c) || !COLLECTIONS.includes(c.collection) || typeof c.id !== 'string' || !c.id || c.id.length > 200) throw new HttpError(400, 'Thay đổi không hợp lệ')
+    if (c.data !== null && !isObject(c.data)) throw new HttpError(400, `data của ${c.id} phải là đối tượng, hoặc null để xóa`)
+    if (seen.has(recordKey(c))) throw new HttpError(400, `Trùng bản ghi: ${recordKey(c)}`)
+    seen.add(recordKey(c))
+  }
+  return list
+}
+
+// Kết quả chấm cần đọc: của cả tiêu chuẩn đang chấm hoặc đang xử lý hồ sơ, dạng "<kỳ>/<tiêu chuẩn>"
+const neededAssessments = (changes) => [...new Set(changes.filter((c) => ['assessments', 'dossiers'].includes(c.collection)).map((c) => c.id.split('#')[0]))]
+
+// Ghi một nhóm thay đổi: hoặc được hết, hoặc không ghi gì
+async function saveChanges(req, res) {
+  const changes = parseChanges(req.body)
+  const op = typeof req.body.op === 'string' ? req.body.op.slice(0, 100) : null
+  const result = await writeTx(async (db) => {
+    if (op && (await db.query('select 1 from activity where op = $1', [op])).rowCount) return { versions: {}, duplicate: true }
+    const { state, rows } = await loadRecords(db, neededAssessments(changes))
+    const me = state.people.find((p) => p.id === req.user.id)
+    if (!me) throw new HttpError(401, 'Chưa đăng nhập')
+    const saved = []
+    const removed = []
+    const traced = []
+    for (const c of changes) {
+      const row = rows.get(recordKey(c))
+      if (!row && !c.data) continue // đã xóa từ trước, hoặc vừa bị xóa theo cấp trên
+      if ((row?.version ?? 0) !== (c.version ?? 0)) throw new HttpError(409, 'Dữ liệu đã được người khác cập nhật', { collection: c.collection, id: c.id })
+      check(state, me, c, row?.data)
+      // shortcut: chỉ giữ chi tiết 50 bản ghi đầu của một thao tác hàng loạt, tăng lên nếu cần đối chiếu hết
+      if (traced.length < 50) traced.push(...trace(c, row?.data))
+      if (c.data) saved.push(c)
+      else {
+        const gone = [c, ...(c.collection === 'tasks' ? descendantsOf(state.tasks, c.id).map((t) => ({ collection: 'tasks', id: t.id })) : [])]
+        for (const g of gone) {
+          removed.push(g)
+          rows.delete(recordKey(g))
+          put(state, g.collection, g.id, null)
+        }
+        continue
+      }
+      put(state, c.collection, c.id, c.data)
+    }
+    const self = state.people.find((p) => p.id === me.id)
+    if (!self || (canManageAll(me) && !canManageAll(self)) || (canManageOrg(me) && !canManageOrg(self))) throw new HttpError(400, 'Không thể tự xóa hoặc tự bỏ quyền quản trị của mình')
+    if (req.owner.id !== me.id && !canManageAll(state.people.find((p) => p.id === req.owner.id))) throw new HttpError(400, 'Không thể xóa hoặc bỏ quyền của tài khoản quản trị đang chạy demo')
+
+    const ids = (collection) => removed.filter((r) => r.collection === collection).map((r) => r.id)
+    if (removed.length)
+      await db.query('delete from records r using unnest($1::text[], $2::text[]) as g(c, i) where r.collection = g.c and r.id = g.i', [removed.map((r) => r.collection), removed.map((r) => r.id)])
+    await db.query('delete from accounts where person_id = any($1)', [ids('people')])
+    for (const round of ids('rounds')) await db.query(`delete from records where collection = 'assessments' and starts_with(id, $1)`, [`${round}/`])
+    const out = saved.length ? await upsert(db, saved, me.id) : {}
+
+    const { log, link } = req.body
+    // link hiện thành thẻ <a> trong nhật ký nên chỉ nhận đường dẫn nội bộ
+    await addActivity(db, me.id, typeof log === 'string' && log ? log.slice(0, 500) : `Cập nhật ${changes.length} mục`, typeof link === 'string' && link.startsWith('#/') ? link.slice(0, 300) : null, op, traced)
+    return { versions: out }
+  })
+  res.json(result)
+}
+
+// Phần dữ liệu người này được xem, và mã các bản ghi trong đó
+async function loadView(u) {
+  const { state, rows } = await loadRecords(pool, null)
+  const { rows: activity } = await pool.query('select id::text, at, user_id as "userId", text, link from activity order by activity.id desc limit 1000')
+  const view = viewOf({ ...state, activity }, u)
+  return { view, rows, keys: new Set(toRecords(view).map(recordKey)) }
+}
+
+// Ưu tiên kỳ đang chấm điểm: đợt phân loại mở cùng lúc thì khoa vẫn vào thẳng kỳ chấm được
+const defaultRound = (rounds) => rounds.findLast(isScoring) || rounds.findLast((r) => r.status !== 'draft') || rounds.at(-1)
+
+// Trả về đúng hình dạng trạng thái của frontend, kèm phiên bản từng bản ghi để gửi lại khi lưu
+async function getState(req, res) {
+  // mọi lần ghi đều thêm một dòng nhật ký nên dòng cuối đủ để biết dữ liệu có đổi hay chưa
+  const { rows: last } = await pool.query('select coalesce(max(id), 0) as id from activity')
+  const etag = `"${req.user.id}-${last[0].id}"`
+  res.set('ETag', etag)
+  // không dùng req.fresh: trình duyệt gửi kèm Cache-Control: no-cache nên luôn bị coi là cũ
+  if (req.get('if-none-match')?.replace(/^W\//, '') === etag) return res.status(304).end()
+  const { view, rows, keys } = await loadView(req.user)
+  res.json({
+    state: { ...view, version: 1, currentUserId: req.user.id, activeRoundId: defaultRound(view.rounds)?.id },
+    versions: Object.fromEntries([...rows].filter(([k]) => keys.has(k)).map(([k, r]) => [k, r.version])),
+    demo: canSwitch(req.owner),
+  })
+}
+
+// Nhận tệp "Sao lưu ra tệp" của frontend, THAY THẾ toàn bộ dữ liệu nghiệp vụ. Tài khoản của người còn trong tệp được giữ lại.
+async function importBackup(req, res) {
+  const { files = [], ...s } = req.body || {}
+  if (!s.version || !isObject(s.assessments) || !Array.isArray(s.people)) throw new HttpError(400, 'Tệp không đúng định dạng sao lưu của hệ thống')
+  if (![req.user, req.owner].every((u) => canManageAll(s.people.find((p) => p?.id === u.id)))) throw new HttpError(400, 'Tệp sao lưu không có người đang đăng nhập với vai trò quản trị')
+  const records = toRecords(s)
+  if (!records.every((r) => typeof r.id === 'string' && r.id && isObject(r.data))) throw new HttpError(400, 'Tệp sao lưu có bản ghi thiếu mã hoặc sai định dạng')
+  if (new Set(records.map(recordKey)).size !== records.length) throw new HttpError(400, 'Tệp sao lưu có bản ghi trùng mã')
+  if (!Array.isArray(files) || !files.every((f) => typeof f?.id === 'string' && typeof f.name === 'string' && typeof f.data === 'string')) throw new HttpError(400, 'Tệp minh chứng trong bản sao lưu sai định dạng')
+
+  await writeTx(async (db) => {
+    await db.query('delete from records')
+    await db.query('delete from activity')
+    await upsert(db, records, req.user.id)
+    await db.query('delete from accounts where person_id <> all($1)', [s.people.map((p) => p.id)])
+    for (const a of [...(s.activity || [])].reverse())
+      await db.query('insert into activity (at, user_id, text, link) values ($1, $2, $3, $4)', [a.at, a.userId, String(a.text), String(a.link ?? '').startsWith('#/') ? a.link : null])
+    for (const f of files)
+      await db.query(
+        `insert into files (id, name, type, data, uploaded_by) values ($1, $2, $3, $4, $5)
+         on conflict (id) do update set name = excluded.name, type = excluded.type, data = excluded.data`,
+        [f.id, f.name, String(f.type || ''), Buffer.from(f.data.slice(f.data.indexOf(',') + 1), 'base64'), req.user.id],
+      )
+    await addActivity(db, req.user.id, 'Khôi phục dữ liệu từ tệp sao lưu', null)
+  })
+  res.json({ records: records.length, files: files.length })
+}
+
+// Trước và sau của một dòng nhật ký, tải riêng khi người dùng mở xem
+async function getTrace(req, res) {
+  const { rows } = await pool.query('select id::text, user_id, changes from activity where id::text = $1 or op = $1', [req.params.id])
+  const [line] = rows
+  if (!line) throw new HttpError(404, 'Không tìm thấy dòng nhật ký')
+  if (canViewAll(req.user) || line.user_id === req.user.id) return res.json(line.changes || [])
+  const { view, keys } = await loadView(req.user)
+  if (!view.activity.some((a) => a.id === line.id)) throw new HttpError(404, 'Không tìm thấy dòng nhật ký')
+  // nhân sự có điện thoại, email nên không hiện cho người ngoài đơn vị
+  res.json((line.changes || []).filter((c) => c.c !== 'people' && keys.has(recordKey({ collection: c.c, id: c.id }))))
+}
+
+async function setAccount(req, res) {
+  const { personId } = req.params
+  const username = normUsername(req.body?.username)
+  if (!/^[a-z0-9._-]{3,50}$/.test(username)) throw new HttpError(400, 'Tên đăng nhập gồm 3–50 ký tự: chữ không dấu, số, dấu . _ -')
+  const hash = await hashPassword(validPassword(req.body?.password))
+  await writeTx(async (db) => {
+    const { rows } = await db.query(`select data->>'name' as name, data from records where collection = 'people' and id = $1`, [personId])
+    if (!rows[0]) throw new HttpError(404, 'Không tìm thấy nhân sự')
+    if (!canManagePerson(req.user, rows[0].data)) throw new HttpError(403, 'Bạn không được cấp hoặc đặt lại tài khoản của người này')
+    if ((await db.query('select 1 from accounts where username = $1 and person_id <> $2', [username, personId])).rowCount) throw new HttpError(409, 'Tên đăng nhập đã được dùng')
+    await db.query('insert into accounts values ($1, $2, $3) on conflict (person_id) do update set username = excluded.username, password_hash = excluded.password_hash', [personId, username, hash])
+    await db.query('delete from sessions where person_id = $1', [personId])
+    await addActivity(db, req.user.id, `Cấp tài khoản cho ${rows[0].name}`, '#/people')
+  })
+  res.status(204).end()
+}
+
+// Bỏ các ký tự dễ nhầm khi đọc trên giấy (0/o, 1/l/i)
+const CHARS = 'abcdefghjkmnpqrstuvwxyz23456789'
+const randomPassword = () => Array.from({ length: 10 }, () => CHARS[randomInt(CHARS.length)]).join('')
+
+// Cấp một lần cho mọi trưởng đơn vị chưa có tài khoản. Mật khẩu chỉ trả về lần này, máy chủ chỉ giữ bản băm.
+async function setHeadAccounts(req, res) {
+  const out = await writeTx(async (db) => {
+    const { rows } = await db.query(
+      `select r.data from records r where r.collection = 'people' and r.data->>'role' = 'manager' and not exists (select 1 from accounts a where a.person_id = r.id) order by r.seq`,
+    )
+    const taken = new Set((await db.query('select username from accounts')).rows.map((a) => a.username))
+    const list = rows.map((r) => r.data).filter((p) => canManagePerson(req.user, p)).map((p) => {
+      const base = `truong.${normUsername(p.unitId).replace(/[^a-z0-9_-]/g, '').slice(0, 35)}`
+      let username = base
+      for (let n = 2; taken.has(username); n++) username = `${base}${n}`
+      taken.add(username)
+      return { personId: p.id, username, password: randomPassword() }
+    })
+    if (!list.length) return list
+    const hashes = await Promise.all(list.map((a) => hashPassword(a.password)))
+    await db.query('insert into accounts select * from unnest($1::text[], $2::text[], $3::text[])', [list.map((a) => a.personId), list.map((a) => a.username), hashes])
+    await addActivity(db, req.user.id, `Cấp tài khoản cho ${list.length} trưởng đơn vị`, '#/people')
+    return list
+  })
+  res.json(out)
+}
+
+async function uploadFile(req, res) {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Tệp trống')
+  let name
+  try {
+    name = decodeURIComponent(req.get('x-file-name') || '').slice(0, 255)
+  } catch {
+    // tên mã hóa sai thì báo lỗi như thiếu tên
+  }
+  if (!name) throw new HttpError(400, 'Thiếu tên tệp trong tiêu đề X-File-Name (encodeURIComponent)')
+  const id = `f${randomUUID()}`
+  await pool.query('insert into files (id, name, type, data, uploaded_by) values ($1, $2, $3, $4, $5)', [id, name, req.get('content-type') || '', req.body, req.user.id])
+  res.status(201).json({ id })
+}
+
+// Tệp do người cùng đơn vị tải lên, hoặc đang gắn với phần dữ liệu người này được xem
+async function canSeeFile(u, id, uploadedBy) {
+  if (canViewAll(u) || uploadedBy === u.id) return true
+  const { rows } = await pool.query(
+    `select collection, id from records where collection in ('tasks', 'work', 'documents', 'assessments')
+     and jsonb_path_exists(data, '$.**.fileId ? (@ == $id)', jsonb_build_object('id', $1::text))`,
+    [id],
+  )
+  const { view, keys } = await loadView(u)
+  return view.people.some((p) => p.id === uploadedBy && p.unitId === u.unitId) || rows.some((r) => keys.has(recordKey(r)))
+}
+
+// Chỉ ảnh, PDF mở trong trình duyệt; loại khác (HTML, SVG…) luôn tải về để không chạy được mã
+const VIEWABLE = /^image\/(png|jpe?g|gif|webp|bmp)$|^application\/pdf$/
+async function downloadFile(req, res) {
+  const { rows } = await pool.query('select name, type, data, uploaded_by from files where id = $1', [req.params.id])
+  if (!rows[0] || !(await canSeeFile(req.user, req.params.id, rows[0].uploaded_by))) throw new HttpError(404, 'Không tìm thấy tệp')
+  const { name, type, data } = rows[0]
+  const view = VIEWABLE.test(type)
+  res.set({
+    'Content-Type': view ? type : 'application/octet-stream',
+    'Content-Disposition': `${view ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name.toWellFormed()).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+  })
+  res.send(data)
+}
+
+// Chỉ xóa tệp không còn báo cáo nào dùng, nên không ai xóa được minh chứng đang có hiệu lực. id = null là dọn tất cả.
+const deleteUnused = (id) =>
+  writeTx((db) =>
+    db.query(
+      `delete from files f where ($1::text is null or f.id = $1) and not exists (
+         select 1 from (select jsonb_path_query(data, '$.**.fileId') #>> '{}' as id from records where collection in ('tasks', 'work', 'documents', 'assessments')) used where used.id = f.id)`,
+      [id],
+    ),
+  )
+async function removeFile(req, res) {
+  await deleteUnused(req.params.id)
+  if ((await pool.query('select 1 from files where id = $1', [req.params.id])).rowCount) throw new HttpError(409, 'Tệp vẫn đang được dùng làm minh chứng')
+  res.status(204).end()
+}
+
+export const app = express()
+app.disable('x-powered-by')
+app.set('trust proxy', 'loopback, uniquelocal') // để biết HTTPS khi đứng sau nginx
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff')
+  next()
+})
+
+const json = express.json()
+app.get('/api/health', async (req, res) => {
+  await pool.query('select 1')
+  res.json({ ok: true })
+})
+app.post('/api/login', json, login)
+app.post('/api/logout', logout)
+
+app.use('/api', requireUser)
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store') // máy dùng chung ở khoa không lưu lại dữ liệu
+  next()
+})
+app.get('/api/me', (req, res) => res.json(req.user))
+app.post('/api/password', json, changePassword)
+app.post('/api/switch', json, switchUser)
+app.get('/api/state', getState)
+app.post('/api/changes', express.json({ limit: '20mb' }), saveChanges)
+app.post('/api/import', admin, express.json({ limit: '300mb' }), importBackup)
+app.get('/api/activity/:id', getTrace)
+app.get('/api/accounts', orgAdmin, async (req, res) => res.json((await pool.query('select person_id as "personId", username from accounts order by username')).rows))
+app.post('/api/accounts/heads', orgAdmin, setHeadAccounts)
+app.put('/api/accounts/:personId', orgAdmin, json, setAccount)
+app.post('/api/files', express.raw({ type: () => true, limit: '20mb' }), uploadFile)
+app.get('/api/files/:id', downloadFile)
+app.delete('/api/files/:id', removeFile)
+app.delete('/api/files', admin, async (req, res) => {
+  await deleteUnused(null)
+  res.status(204).end()
+})
+
+app.use((req, res) => res.status(404).json({ error: 'Không tìm thấy' }))
+// Express nhận ra bộ xử lý lỗi nhờ đủ 4 tham số
+app.use((err, req, res, _next) => {
+  // mã lỗi 22xxx: PostgreSQL từ chối giá trị gửi lên (ký tự NUL, ngày sai…)
+  const status = err.status || (/^22.{3}$/.test(err.code) ? 400 : 500)
+  if (status >= 500) console.error(err)
+  res.status(status).json({ error: status >= 500 ? 'Lỗi máy chủ' : err.message, ...err.extra })
+})

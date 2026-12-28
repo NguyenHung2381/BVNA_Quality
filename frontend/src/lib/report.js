@@ -1,0 +1,56 @@
+// Báo cáo thực hiện của người làm, dùng chung cho nhiệm vụ (task.report) và mục tiêu (state.work[k].report)
+// { work, result, issues, finishedAt, proofs: [], metrics: [], rich }
+// work, result luôn là chữ thuần; rich.work, rich.result = { html, text } giữ định dạng
+// proof: { id, type: file | link | doc | note, kind, title, note, date, url, docId, fileId, name, size, by, at }
+// Với mục tiêu, "result" lưu ở state.work[k].evidence (bằng chứng) để báo cáo cũ và phần chấm dùng chung.
+export const PROOF_KINDS = ['Văn bản', 'Biên bản', 'Hình ảnh', 'Số liệu', 'Danh sách, bảng kiểm', 'Khác']
+
+export const normReport = (r) => ({ work: '', result: '', issues: '', finishedAt: '', ...r, proofs: r?.proofs || [], metrics: r?.metrics || [] })
+// Bản có định dạng, chỉ dùng khi còn khớp chữ thuần (chữ có thể đã được sửa ở phần chấm)
+export const richOf = (r, key) => (r?.rich?.[key]?.html && r.rich[key].text === r[key] ? r.rich[key].html : '')
+// Mọi minh chứng của một tiêu chí: phần đầu mối nộp và văn bản gắn thêm ở phần chấm
+export function proofsOf(report, docIds = []) {
+  const { proofs } = normReport(report)
+  const have = new Set(proofs.map((p) => p.docId))
+  return [...proofs, ...docIds.filter((id) => !have.has(id)).map((docId) => ({ id: `doc-${docId}`, type: 'doc', kind: 'Văn bản', docId, note: '' }))]
+}
+export const fileIdsOf = (r) => (r?.proofs || []).map((p) => p.fileId).filter(Boolean)
+// Đủ để nộp: có kết quả hoặc ít nhất một minh chứng
+export const canSubmitReport = (r) => !!(r?.result?.trim() || r?.proofs?.length)
+export const NEED_REPORT = 'Nhập kết quả đạt được hoặc thêm minh chứng để nộp'
+export const hasReport = (r) => !!(canSubmitReport(r) || r?.work?.trim() || r?.issues?.trim() || r?.metrics?.length || r?.finishedAt)
+
+// Chỉ mở http, https; người dùng gõ thiếu giao thức thì thêm https
+export function safeUrl(url) {
+  const s = (url || '').trim()
+  if (!s) return null
+  try {
+    const u = new URL(/^[a-z][a-z\d+.-]*:/i.test(s) ? s : `https://${s}`)
+    return ['http:', 'https:'].includes(u.protocol) ? u.href : null
+  } catch {
+    return null
+  }
+}
+
+export const proofTitle = (p, documents) => (p.type === 'doc' ? documents.find((d) => d.id === p.docId)?.title || 'Văn bản đã xóa' : p.title || p.name || p.url || 'Minh chứng')
+
+// Bỏ dòng trống trước khi lưu
+export const cleanReport = (r) => ({
+  ...r,
+  proofs: r.proofs.filter((p) => p.type === 'file' || p.type === 'doc' || p.title?.trim() || p.note?.trim() || p.url?.trim()),
+  metrics: r.metrics.filter((m) => m.name.trim()),
+})
+
+// Dòng chữ cho báo cáo, tệp Excel
+export function reportText(r, documents) {
+  if (!r) return ''
+  return [
+    r.work && `Đã thực hiện: ${r.work}`,
+    ...(r.metrics || []).map((m) => `${m.name}: ${m.actual || '—'}${m.target ? ` (mục tiêu ${m.target})` : ''}`),
+    ...(r.proofs || []).filter((p) => p.type !== 'doc').map((p) => `Minh chứng: ${proofTitle(p, documents)}${p.url ? ` (${p.url})` : ''}`),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)

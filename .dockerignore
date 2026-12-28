@@ -1,0 +1,8 @@
+# Chỉ dùng cho image API (dựng từ thư mục gốc); giao diện có frontend/.dockerignore riêng
+*
+!frontend/package.json
+!frontend/src/lib
+!frontend/src/data
+!server
+server/node_modules
+server/.env

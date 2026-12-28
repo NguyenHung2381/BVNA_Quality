@@ -1,0 +1,647 @@
+import { useSyncExternalStore } from 'react'
+import { DEFAULT_ASSIGN, UNIT_BY_ID, STD_BY_CODE } from './data/catalog'
+import { buildDemo } from './lib/demo'
+import { initialState } from './lib/initial'
+import { merge } from './lib/records'
+import { parseKey, respAt, scopeLabel } from './lib/resp'
+import { DIRECT_NOTE, canApproveWork, isUnitHead } from './lib/perm'
+import { applyDossier, dossierActions, dossierBlock, dossierKey, returnWork } from './lib/dossier'
+import { applyCrits, applyImport, importSummary, scopeRounds, writeCrit } from './lib/criteria'
+import { settle } from './lib/rules'
+import { getSnapshot, importState, mutate, subscribe } from './lib/sync'
+import { cancelSupportTask, countedSteps, descendantsOf, finishSupport, rollup, syncAll, syncProgress } from './lib/taskflow'
+import { checkKey } from './lib/unitCheck'
+
+export * from './lib/perm'
+
+export const uid = (p = 'id') => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+
+export const ROLES = {
+  leader: { label: 'Ban Giám đốc / Ban Chỉ đạo', desc: 'Xem và điều hành toàn bộ' },
+  admin: { label: 'Phòng QLCL', desc: 'Thường trực: phân công, thẩm định, tổng hợp, cấu hình' },
+  sysadmin: { label: 'Quản trị hệ thống', desc: 'Duy trì danh mục đơn vị, nhân sự và tài khoản; không chấm, không thẩm định' },
+  manager: { label: 'Trưởng đơn vị', desc: 'Nhận nhiệm vụ cấp trên giao, phân công trong đơn vị, tự đánh giá tiêu chuẩn chủ trì' },
+  teamlead: { label: 'Tổ trưởng', desc: 'Nhận việc trưởng đơn vị phân công, chia tiếp cho nhân viên trong tổ và nghiệm thu' },
+  member: { label: 'Thành viên', desc: 'Thực hiện việc được giao, theo dõi tiến độ khi được phân công' },
+}
+
+// Nhận tệp sao lưu, tính lại tiến độ theo nhiệm vụ cụ thể
+function restore(saved) {
+  const s = { ...initialState(), ...saved }
+  // dữ liệu minh họa cũ chưa ghi ai giao các nhiệm vụ cụ thể
+  for (const t of s.tasks) if (/^demo-t\d+$/.test(t.id)) for (const c of t.checklist || []) if (/^c\d$/.test(c.id)) c.by ||= t.createdBy
+  return syncAll(s)
+}
+
+// Nạp thay toàn bộ dữ liệu; luôn giữ người đang đăng nhập để không tự khóa mình
+function replaceWith(s) {
+  const { state } = getSnapshot()
+  const me = state.people.find((p) => p.id === state.currentUserId)
+  return importState({ ...s, people: [...s.people.filter((p) => p.id !== me.id), me] })
+}
+
+// Lưu cả biểu mẫu: gộp phần đã sửa so với base (bản lúc mở biểu mẫu) vào bản hiện tại.
+// Trả về lý do nếu không gộp được, để biểu mẫu giữ nguyên nội dung đang nhập.
+export function saveBlock(collection, form, base) {
+  if (!base?.id) return null
+  const current = getSnapshot().state[collection].find((x) => x.id === base.id)
+  if (!current) return 'Mục này vừa bị người khác xóa.'
+  try {
+    merge(current, base, form)
+    return null
+  } catch {
+    return 'Người khác vừa sửa cùng nội dung này nên chưa lưu được. Hãy chép lại phần đang nhập, đóng rồi mở lại để xem bản mới.'
+  }
+}
+const mergeInto = (list, form, base) => {
+  const i = list.findIndex((x) => x.id === form.id)
+  if (i < 0 && base?.id) throw new Error('mục này đã bị xóa')
+  if (i >= 0) list[i] = merge(list[i], base, form)
+  return i
+}
+
+// Ghi phân công 1 phạm vi (tiêu chuẩn / mức / tiêu chí). patch: { lead, focal, support, note, leader }; leader luôn ghi cho cả tiêu chuẩn
+// lead = null → bỏ tách riêng, quay về kế thừa. Đổi khoa chủ trì thì xóa xác nhận và đầu mối của phạm vi đó.
+const applyResp = (d, key, patch) => {
+  const p = parseKey(key)
+  d.resp ||= {}
+  const r = { ...(d.resp[key] || {}) }
+  if ('leader' in patch) (d.overrides[p.code] ||= {}).leader = patch.leader || null
+  if (p.scope === 'std') {
+    const o = (d.overrides[key] ||= {})
+    const before = { ...DEFAULT_ASSIGN[key], ...o }
+    if ('lead' in patch && (patch.lead || null) !== (before.lead || null)) {
+      o.lead = patch.lead || null
+      delete r.ack
+      delete r.sent
+      if (!('focal' in patch)) delete r.focal
+    }
+    if ('support' in patch) o.coop = patch.support
+    if ('due' in patch) o.due = patch.due || ''
+  } else {
+    if ('lead' in patch && (patch.lead || null) !== (r.lead || null)) {
+      if (patch.lead) r.lead = patch.lead
+      else delete r.lead
+      delete r.ack
+      delete r.sent
+      if (!('focal' in patch)) delete r.focal
+    }
+    if ('support' in patch) {
+      if (patch.support?.length) r.support = patch.support
+      else delete r.support
+    }
+    if ('due' in patch) {
+      if (patch.due) r.due = patch.due
+      else delete r.due
+    }
+  }
+  if ('focal' in patch) {
+    if (patch.focal) r.focal = patch.focal
+    else delete r.focal
+  }
+  for (const f of ['note', 'proof', 'ack', 'sent', 'supportAck'])
+    if (f in patch) {
+      if (patch[f]) r[f] = patch[f]
+      else delete r[f]
+    }
+  // khoa thôi hỗ trợ thì bỏ xác nhận của khoa đó, thêm lại thì phải nhận lại
+  if ('support' in patch && r.supportAck) {
+    r.supportAck = Object.fromEntries(Object.entries(r.supportAck).filter(([u]) => patch.support?.includes(u)))
+    if (!Object.keys(r.supportAck).length) delete r.supportAck
+  }
+  if (Object.keys(r).length) d.resp[key] = r
+  else delete d.resp[key]
+}
+const pushTasks = (d, tasks) => {
+  const now = new Date().toISOString()
+  for (const t of tasks) d.tasks.unshift({ ...t, id: uid('t'), createdAt: now, updatedAt: now, createdBy: d.currentUserId })
+}
+// Kỳ mới luôn là dự thảo, Phòng QLCL hoặc Ban Giám đốc mở. copyFrom: kỳ cần sao chép kết quả
+const pushRound = (d, { copyFrom, ...round }) => {
+  const id = uid('r')
+  d.rounds.push({ ...round, id, status: 'draft', history: [{ at: new Date().toISOString(), by: d.currentUserId, status: 'draft' }] })
+  d.activeRoundId ||= id
+  d.assessments[id] = {}
+  for (const [k, { verifiedBy: _b, verifiedAt: _a, ...a }] of Object.entries(d.assessments[copyFrom] || {}))
+    d.assessments[id][k] = settle(a, d.documents)
+}
+// Ghi tiến độ mục tiêu; mỗi lần đổi trạng thái ghi lịch sử. patch: { status, due, evidence, report, note, blocker }
+const applyWork = (d, keys, patch) => {
+  const at = new Date().toISOString()
+  const me = d.people.find((p) => p.id === d.currentUserId)
+  d.work ||= {}
+  for (const k of keys) {
+    const w = { ...(d.work[k] || {}) }
+    // trưởng đơn vị tự làm: nộp là chuyển thẳng QLCL
+    const direct = isUnitHead(me, respAt(d, k)) && (patch.status === 'review' || (patch.status === 'approved' && w.submittedBy === me.id))
+    for (const [f, v] of Object.entries(patch)) {
+      if (v == null || v === '') delete w[f]
+      else w[f] = v
+    }
+    if (patch.status) {
+      if (direct) Object.assign(w, { status: 'approved', direct: true })
+      else delete w.direct
+      w.history = [...(w.history || []), { at, by: d.currentUserId, status: w.status, note: direct ? DIRECT_NOTE : patch.note || '' }]
+      if (patch.status === 'review') Object.assign(w, { submittedBy: d.currentUserId, submittedAt: at })
+      if (w.status === 'approved') Object.assign(w, { approvedBy: d.currentUserId, approvedAt: at })
+      if (patch.status !== 'returned' && !('note' in patch)) delete w.note
+    }
+    w.updatedAt = at
+    w.updatedBy = d.currentUserId
+    d.work[k] = w
+  }
+}
+const linkOf = (key) => `#/standards/${parseKey(key).code}`
+
+const api = {
+  replaceAll: (s, files) => replaceWith({ ...restore(s), files }),
+  reset: () => replaceWith(initialState()),
+  loadDemo: () => replaceWith(syncAll(buildDemo(initialState()))),
+
+  // ----- đánh giá -----
+  setAssessment: (code, no, patch, logText) =>
+    mutate((d) => {
+      const r = (d.assessments[d.activeRoundId] ||= {})
+      const k = `${code}#${no}`
+      const at = new Date().toISOString()
+      const a = { ...(r[k] || {}), ...patch, updatedAt: at, updatedBy: d.currentUserId }
+      const w = d.work?.[k]
+      if (patch.result) a.evidence ||= w?.evidence || '' // minh chứng nộp từ trước khi mở kỳ
+      r[k] = settle(a, d.documents)
+      // trưởng khoa chấm xong là duyệt luôn minh chứng đầu mối đã nộp
+      const me = d.people.find((p) => p.id === d.currentUserId)
+      if (patch.result && r[k].result === patch.result && w?.status === 'review' && canApproveWork(me, respAt(d, k), w)) applyWork(d, [k], { status: 'approved' })
+    }, logText || `Cập nhật tiêu chí ${code}.${no}`, `#/standards/${code}`),
+  // fn: danh sách tệp cũ => mới. Không đổi updatedAt: tệp tải xong lúc người dùng đang gõ, đổi sẽ xóa phần đang nhập ở tiêu chí.
+  setSampleFiles: (round, code, no, sampleId, fn) =>
+    mutate((d) => {
+      const s = d.assessments[round]?.[`${code}#${no}`]?.samples?.find((x) => x.id === sampleId)
+      if (!s) throw new Error('mẫu kiểm tra đã bị xóa')
+      s.files = fn(s.files || [])
+    }, `Cập nhật tệp của mẫu kiểm tra, tiêu chí ${code}.${no}`, `#/standards/${code}`),
+  // ----- hồ sơ tự đánh giá -----
+  dossierAct: (code, action, payload = {}, label = '') =>
+    mutate((d) => {
+      const u = d.people.find((p) => p.id === d.currentUserId)
+      if (!dossierActions(d, u, code).includes(action)) throw new Error('hồ sơ đã chuyển bước hoặc bạn không có quyền')
+      const block = dossierBlock(d, code, action, { ...payload, by: u.id })
+      if (block) throw new Error(block)
+      d.dossiers[dossierKey(d.activeRoundId, code)] = applyDossier(d, u, code, action, payload)
+      if (action === 'return' || action === 'bounce') Object.assign(d.work, returnWork(d, u, code, payload.issues))
+      if (action === 'fix') pushTasks(d, payload.tasks)
+    }, `${label} hồ sơ tiêu chuẩn ${code}${payload.note ? `: ${payload.note}` : ''}`, `#/standards/${code}`),
+  // picks: { mã tiêu chuẩn: id thẩm định viên }; hồ sơ vừa chuyển bước thì bỏ qua
+  assignReviews: (picks, reviewDue) =>
+    mutate((d) => {
+      const u = d.people.find((p) => p.id === d.currentUserId)
+      for (const [code, reviewerId] of Object.entries(picks))
+        if (dossierActions(d, u, code).includes('assign') && !dossierBlock(d, code, 'assign', { reviewerId }))
+          d.dossiers[dossierKey(d.activeRoundId, code)] = applyDossier(d, u, code, 'assign', { reviewerId, reviewDue })
+    }, `Phân công thẩm định chéo ${Object.keys(picks).length} hồ sơ`, '#/review'),
+  setActiveRound: (id) => mutate((d) => { d.activeRoundId = id }),
+  addRound: (round) => mutate((d) => pushRound(d, round), `Lập dự thảo kỳ đánh giá "${round.name}"`),
+  // note: lý do, quyết định khi đổi trạng thái
+  updateRound: (id, patch, note = '') =>
+    mutate((d) => {
+      const r = d.rounds.find((x) => x.id === id)
+      const reopen = r.status === 'closed'
+      Object.assign(r, patch)
+      if (patch.status) r.history = [...(r.history || []), { at: new Date().toISOString(), by: d.currentUserId, status: patch.status, note, ...(reopen && { reopen }) }]
+    }, (prev) => {
+      const r = prev.rounds.find((x) => x.id === id)
+      const verb = !patch.status ? 'Cập nhật' : patch.status === 'closed' ? 'Chốt' : r.status === 'closed' ? 'Mở lại' : 'Mở'
+      return `${verb} kỳ đánh giá "${r.name}"${note ? `: ${note}` : ''}`
+    }),
+  deleteRound: (id) =>
+    mutate((d) => {
+      d.rounds = d.rounds.filter((x) => x.id !== id)
+      delete d.assessments[id]
+      for (const map of [d.dossiers, d.unitChecks]) for (const k of Object.keys(map)) if (k.startsWith(`${id}/`)) delete map[k]
+      if (d.activeRoundId === id) d.activeRoundId = d.rounds[d.rounds.length - 1]?.id
+    }, 'Xóa kỳ đánh giá'),
+
+  // ----- khoa tự đánh giá -----
+  // picks: { mã tiêu chuẩn: [số tiêu chí] }; on = false là bỏ phân, xóa luôn kết quả khoa đã chấm
+  assignChecks: (round, units, picks, on) =>
+    mutate((d) => {
+      for (const unit of units)
+        for (const [code, nos] of Object.entries(picks)) {
+          const k = checkKey(round, unit, code)
+          const items = { ...d.unitChecks[k]?.items }
+          for (const no of nos) {
+            if (on) items[no] ||= {}
+            else delete items[no]
+          }
+          if (Object.keys(items).length) d.unitChecks[k] = { items }
+          else delete d.unitChecks[k]
+        }
+    }, `${on ? 'Phân' : 'Bỏ phân'} ${Object.values(picks).flat().length} tiêu chí tự đánh giá ${on ? 'cho' : 'của'} ${units.length} khoa, phòng`, '#/unit-check'),
+  // patch: { result } hoặc { note }
+  fillCheck: (round, unit, code, no, patch) =>
+    mutate((d) => {
+      const items = d.unitChecks[checkKey(round, unit, code)]?.items
+      if (!items?.[no]) throw new Error('tiêu chí này vừa được bỏ khỏi khoa')
+      items[no] = { ...items[no], ...patch, by: d.currentUserId, at: new Date().toISOString() }
+    }, (prev) => `${unitName(prev, unit)} tự đánh giá tiêu chí ${code}.${no}`, '#/unit-check?tab=fill'),
+
+  // ----- phân công tiêu chuẩn -----
+  setOverride: (code, patch, logText) =>
+    mutate((d) => {
+      const before = { ...DEFAULT_ASSIGN[code], ...(d.overrides[code] || {}) }
+      d.overrides[code] = { ...(d.overrides[code] || {}), ...patch }
+      if ('lead' in patch && (patch.lead || null) !== (before.lead || null) && d.resp?.[code]) {
+        delete d.resp[code].ack
+        delete d.resp[code].sent
+        delete d.resp[code].focal
+      }
+    }, logText || `Cập nhật phân công tiêu chuẩn ${code}`, `#/standards/${code}`),
+
+  // Áp dụng / không áp dụng cả tiêu chuẩn
+  setScope: (code, s) =>
+    mutate((d) => {
+      const o = (d.overrides[code] ||= {})
+      const decision = { ...s, by: d.currentUserId, at: new Date().toISOString() }
+      o.scopes = { ...o.scopes, ...Object.fromEntries(scopeRounds(d).map((id) => [id, decision])) }
+    }, `Xác định tiêu chuẩn ${code} ${s.applicable ? 'áp dụng' : 'không áp dụng'}: ${s.basis}`, `#/standards/${code}`),
+
+  // Bật, tắt từng tiêu chí ở Bộ tiêu chí. picks: { mã tiêu chuẩn: [số tiêu chí] }
+  setCrits: (picks, on, basis) =>
+    mutate((d) => applyCrits(d, picks, on, basis), `${on ? 'Áp dụng' : 'Không áp dụng'} ${Object.values(picks).flat().length} tiêu chí: ${basis}`, '#/criteria'),
+  // no trống: bổ sung tiêu chí. f: { text, basis }, bổ sung thì thêm level, sửa thì thêm was
+  saveCrit: (code, no, f) => mutate((d) => writeCrit(d, code, no, f), `${no ? `Sửa nội dung tiêu chí ${code}.${no}` : `Bổ sung tiêu chí cho tiêu chuẩn ${code}`}: ${f.basis}`, '#/criteria'),
+  // list: từ planImport; basis: căn cứ chung cho dòng không ghi riêng
+  importCrits: (list, basis) => mutate((d) => applyImport(d, list, basis), `Nhập Excel bộ tiêu chí: ${importSummary(list)}`, '#/criteria'),
+
+  // ----- phân công 3 cấp -----
+  setResp: (key, patch, logText) => mutate((d) => applyResp(d, key, patch), logText || `Cập nhật phân công ${scopeLabel(key)}`, linkOf(key)),
+  bulkResp: (keys, patch, logText) =>
+    mutate((d) => {
+      for (const k of keys) applyResp(d, k, typeof patch === 'function' ? patch(k, d) : patch)
+    }, logText || `Cập nhật phân công ${keys.length} mục`, '#/assign'),
+  ackResp: (keys, status, extra = {}) =>
+    mutate(
+      (d) => {
+        const at = new Date().toISOString()
+        for (const k of [].concat(keys)) {
+          const { lead, ack } = respAt(d, k)
+          // QLCL đã giữ nguyên thì khoa nhận, không trả lại lần nữa
+          applyResp(d, k, { ack: { status, ...extra, ...(ack?.kept && { kept: true, note: ack.note }), lead, by: d.currentUserId, at } })
+        }
+      },
+      `${status === 'accepted' ? 'Nhận' : 'Trả lại'} ${[].concat(keys).length === 1 ? scopeLabel([].concat(keys)[0]) : `${[].concat(keys).length} phạm vi chủ trì`}`,
+      '#/unit',
+    ),
+  // Khoa hỗ trợ (đơn vị của người đang dùng) nhận hoặc từ chối; không đụng xác nhận của khoa chủ trì
+  ackSupport: (keys, status, note) =>
+    mutate(
+      (d) => {
+        const by = d.currentUserId
+        const { unitId } = d.people.find((p) => p.id === by)
+        for (const k of keys) applyResp(d, k, { supportAck: { ...d.resp?.[k]?.supportAck, [unitId]: { status, ...(note && { note }), by, at: new Date().toISOString() } } })
+      },
+      `${status === 'accepted' ? 'Nhận' : 'Từ chối'} hỗ trợ ${keys.length === 1 ? scopeLabel(keys[0]) : `${keys.length} phạm vi`}${note ? `: ${note}` : ''}`,
+      '#/unit',
+    ),
+  // Khoa trả lại một số tiêu chí của phạm vi key và nhận phần còn lại. items: [{ no, note }]
+  returnCrits: (key, items, to) =>
+    mutate(
+      (d) => {
+        const { code } = parseKey(key)
+        const stamp = { by: d.currentUserId, at: new Date().toISOString(), lead: respAt(d, key).lead }
+        for (const { no, note } of items) applyResp(d, `${code}#${no}`, { ack: { ...stamp, status: 'transfer', note, ...(to && { to }) } })
+        if (respAt(d, key).ackStatus === 'none') applyResp(d, key, { ack: { ...stamp, status: 'accepted' } })
+      },
+      `Trả lại ${items.length} tiêu chí của ${scopeLabel(key)}: ${items.map((x) => `${x.no} (${x.note})`).join('; ')}`,
+      '#/unit',
+    ),
+  sendResp: (keys) =>
+    mutate((d) => {
+      const sent = { by: d.currentUserId, at: new Date().toISOString() }
+      for (const k of keys) applyResp(d, k, { sent })
+    }, `Gửi phân công ${keys.length === 1 ? scopeLabel(keys[0]) : `${keys.length} phạm vi`} cho khoa`, '#/assign'),
+  // QLCL xử lý phần khoa trả lại: to là khoa nhận thay (gửi luôn), không có to là giữ nguyên kèm lý do
+  resolveTransfer: (key, { to, note }) =>
+    mutate(
+      (d) => {
+        const { lead, ack } = respAt(d, key)
+        if (ack?.status !== 'transfer') throw new Error('phần này đã được xử lý')
+        const stamp = { by: d.currentUserId, at: new Date().toISOString() }
+        if (to) {
+          applyResp(d, key, { lead: to })
+          applyResp(d, key, { sent: stamp })
+        } else applyResp(d, key, { ack: { ...stamp, status: 'kept', kept: true, note, lead } })
+      },
+      `${to ? `Chuyển sang ${UNIT_BY_ID[to]?.name || to}` : 'Giữ nguyên'} chủ trì ${scopeLabel(key)}${note ? `: ${note}` : ''}`,
+      '#/assign',
+    ),
+
+  // ----- tiến độ mục tiêu (Giai đoạn 2) -----
+  setWork: (keys, patch, logText) =>
+    mutate(
+      (d) => applyWork(d, [].concat(keys), patch),
+      logText,
+      [].concat(keys).length === 1 ? `#/standards/${[].concat(keys)[0].split('#')[0]}?c=${[].concat(keys)[0].split('#')[1]}` : '#/unit',
+    ),
+
+  // ----- yêu cầu hỗ trợ -----
+  // q: { code, nos, fromUnit, toUnit, content, due }
+  sendSupport: (q) =>
+    mutate(
+      (d) => {
+        const at = new Date().toISOString()
+        d.support ||= []
+        d.support.unshift({ ...q, id: uid('s'), status: 'sent', createdBy: d.currentUserId, createdAt: at, history: [{ at, by: d.currentUserId, status: 'sent' }] })
+      },
+      `Gửi yêu cầu hỗ trợ ${q.code} đến ${UNIT_BY_ID[q.toUnit]?.name || q.toUnit}`,
+      '#/unit?tab=support',
+    ),
+  // action: accept {assigneeId, createTask, checklist} | reject {reason} | done {result} | cancel | resend {note} (QLCL phân xử) | close (QLCL đồng ý từ chối)
+  supportAction: (id, action, extra = {}) =>
+    mutate(
+      (d) => {
+        const q = d.support.find((x) => x.id === id)
+        if (!q) return
+        const at = new Date().toISOString()
+        const st = { accept: 'accepted', reject: 'rejected', done: 'done', cancel: 'cancelled', resend: 'sent', close: 'cancelled' }[action]
+        q.status = st
+        q.history = [...(q.history || []), { at, by: d.currentUserId, status: st, note: extra.reason || extra.result || extra.note || '' }]
+        if (action === 'accept') {
+          q.assigneeId = extra.assigneeId
+          q.acceptedAt = at
+          if (extra.createTask) {
+            const tid = uid('t')
+            d.tasks.unshift({
+              id: tid,
+              title: `Hỗ trợ ${q.code}: ${q.content}`.slice(0, 160),
+              description: `Yêu cầu hỗ trợ từ ${UNIT_BY_ID[q.fromUnit]?.name || q.fromUnit}.\n${q.content}`,
+              standardCode: q.code,
+              criteria: [...(q.nos || [])],
+              unitId: q.toUnit,
+              assigneeId: extra.assigneeId,
+              collaborators: [],
+              priority: 'normal',
+              status: 'todo',
+              start: at.slice(0, 10),
+              due: q.due || '',
+              progress: 0,
+              checklist: extra.checklist || [],
+              comments: [],
+              supportId: q.id,
+              createdBy: d.currentUserId,
+              createdAt: at,
+              updatedAt: at,
+            })
+            q.taskId = tid
+          }
+        }
+        if (action === 'reject') Object.assign(q, { reason: extra.reason, arbitrated: false })
+        if (action === 'done') {
+          q.result = extra.result || ''
+          q.doneAt = at
+          for (const t of d.tasks) if (t.supportId === q.id && t.status !== 'done') Object.assign(t, { status: 'done', progress: 100, doneAt: at, updatedAt: at })
+        }
+        if (action === 'cancel') cancelSupportTask(d, q.id, at)
+        if (action === 'resend' || action === 'close') q.arbitrated = true
+        if (action === 'resend') q.arbitration = extra.note || ''
+      },
+      (prev) => {
+        const q = prev.support.find((x) => x.id === id)
+        const verb = { accept: 'Nhận', reject: 'Từ chối', done: 'Hoàn thành', cancel: 'Hủy', resend: 'QLCL yêu cầu thực hiện', close: 'QLCL đóng' }[action]
+        return `${verb} yêu cầu hỗ trợ ${q?.code || ''}`
+      },
+      '#/unit?tab=support',
+    ),
+
+  // ----- công việc -----
+  // base: công việc lúc mở biểu mẫu
+  saveTask: (task, base) =>
+    mutate((d) => {
+      const now = new Date().toISOString()
+      const status = d.tasks.find((t) => t.id === task.id)?.status
+      const i = mergeInto(d.tasks, task, base)
+      if (i >= 0) {
+        const t = (d.tasks[i] = { ...d.tasks[i], updatedAt: now })
+        if (t.assigneeId === d.currentUserId) delete t.remind
+        if (['review', 'done'].includes(t.status)) delete t.returned
+        if (t.status !== status) t.history = [...(t.history || []), { at: now, by: d.currentUserId, status: t.status }]
+        syncProgress(d.tasks, t)
+        rollup(d.tasks, task.id)
+        rollup(d.tasks, task.parentId)
+        finishSupport(d, t, now)
+      } else {
+        d.tasks.unshift({ ...task, id: task.id || uid('t'), createdAt: now, updatedAt: now, createdBy: task.createdBy || d.currentUserId })
+        syncProgress(d.tasks, d.tasks[0])
+      }
+    }, (prev) => `${prev.tasks.some((t) => t.id === task.id) ? 'Cập nhật' : 'Giao'} công việc "${task.title}"`, '#/tasks'),
+  addTasks: (tasks) =>
+    mutate((d) => pushTasks(d, tasks), `Tạo ${tasks.length} công việc khắc phục từ tiêu chí Không đạt`, '#/tasks'),
+  setTaskStatus: (id, status) =>
+    mutate((d) => {
+      const t = d.tasks.find((x) => x.id === id)
+      t.status = status
+      t.updatedAt = new Date().toISOString()
+      if (status === 'done') t.doneAt = t.updatedAt
+      t.history = [...(t.history || []), { at: t.updatedAt, by: d.currentUserId, status }]
+      if (t.assigneeId === d.currentUserId) delete t.remind
+      if (status === 'review' || status === 'done') delete t.returned
+      syncProgress(d.tasks, t)
+      rollup(d.tasks, t.parentId)
+      finishSupport(d, t, t.updatedAt)
+    }, `Chuyển trạng thái công việc`, '#/tasks'),
+
+  // Trưởng khoa phân công cho tổ trưởng, nhân viên; tổ trưởng chia tiếp cho nhân viên trong tổ; items: [{ title, assigneeId, due, description, criteria }]
+  delegateTask: (parentId, { trackerId, items }) =>
+    mutate(
+      (d) => {
+        const p = d.tasks.find((t) => t.id === parentId)
+        if (!p) return
+        const now = new Date().toISOString()
+        p.trackerId = trackerId
+        p.updatedAt = now
+        for (const c of descendantsOf(d.tasks, parentId)) c.trackerId = trackerId
+        d.tasks.unshift(
+          ...items.map((x) => ({
+            collaborators: [],
+            priority: p.priority,
+            status: 'todo',
+            start: now.slice(0, 10),
+            progress: 0,
+            checklist: [],
+            comments: [],
+            ...x,
+            id: uid('t'),
+            parentId,
+            trackerId,
+            standardCode: p.standardCode,
+            unitId: p.unitId,
+            ownerId: p.assigneeId,
+            createdBy: d.currentUserId,
+            createdAt: now,
+            updatedAt: now,
+          })),
+        )
+        rollup(d.tasks, parentId)
+      },
+      (prev) => `Phân công ${items.length} việc của nhiệm vụ "${prev.tasks.find((t) => t.id === parentId)?.title}"${trackerId ? `, ${personName(prev, trackerId)} theo dõi tiến độ` : ''}`,
+      '#/unit?tab=assigned',
+    ),
+  setTracker: (parentId, trackerId) =>
+    mutate(
+      (d) => {
+        for (const t of [d.tasks.find((x) => x.id === parentId), ...descendantsOf(d.tasks, parentId)]) t.trackerId = trackerId
+      },
+      (prev) => `Giao ${personName(prev, trackerId)} theo dõi tiến độ "${prev.tasks.find((t) => t.id === parentId)?.title}"`,
+      '#/unit?tab=assigned',
+    ),
+  // patch: { done, status, note }; done: id các nhiệm vụ cụ thể đã xong; ghi chú lưu vào phần trao đổi của công việc
+  updateProgress: (id, { done, status, note }) =>
+    mutate(
+      (d) => {
+        const t = d.tasks.find((x) => x.id === id)
+        const at = new Date().toISOString()
+        if (done) for (const c of countedSteps(t)) c.done = done.includes(c.id)
+        // trả lại từ bước chờ nghiệm thu: giữ lý do đến khi nộp lại
+        if (t.status === 'review' && status === 'doing' && note) t.returned = { at, by: d.currentUserId, text: note }
+        else if (status === 'review') delete t.returned
+        if (status && status !== t.status) {
+          t.status = status
+          t.history = [...(t.history || []), { at, by: d.currentUserId, status }]
+        }
+        if (note) t.comments = [...(t.comments || []), { id: uid('c'), at, by: d.currentUserId, text: note }]
+        t.updatedAt = at
+        delete t.remind
+        syncProgress(d.tasks, t)
+        rollup(d.tasks, t.parentId)
+      },
+      (prev) => `Cập nhật tiến độ "${prev.tasks.find((t) => t.id === id)?.title}"${done?.length ? `: xong ${done.length} nhiệm vụ cụ thể` : ''}`,
+      '#/tasks',
+    ),
+  remindTask: (id, text) =>
+    mutate(
+      (d) => {
+        const t = d.tasks.find((x) => x.id === id)
+        const at = new Date().toISOString()
+        t.remind = { at, by: d.currentUserId, text }
+        t.comments = [...(t.comments || []), { id: uid('c'), at, by: d.currentUserId, text: `Nhắc tiến độ${text ? `: ${text}` : ''}` }]
+      },
+      (prev) => {
+        const t = prev.tasks.find((x) => x.id === id)
+        return `Nhắc ${personName(prev, t?.assigneeId)} về tiến độ "${t?.title}"`
+      },
+      '#/tasks',
+    ),
+  commentTask: (id, text) =>
+    mutate((d) => {
+      const t = d.tasks.find((x) => x.id === id)
+      t.comments = [...(t.comments || []), { id: uid('c'), at: new Date().toISOString(), by: d.currentUserId, text }]
+    }, 'Bình luận công việc', '#/tasks'),
+  deleteTask: (id) =>
+    mutate((d) => {
+      const parentId = d.tasks.find((t) => t.id === id)?.parentId
+      const gone = new Set([id, ...descendantsOf(d.tasks, id).map((t) => t.id)])
+      d.tasks = d.tasks.filter((t) => !gone.has(t.id))
+      rollup(d.tasks, parentId)
+    }, 'Xóa công việc', '#/tasks'),
+
+  // Xác nhận hiệu quả sau khi hoàn thành; chưa hiệu quả thì mở lại việc với hạn mới
+  confirmEffect: (id, { ok, value, note, due, residual }) =>
+    mutate((d) => {
+      const t = d.tasks.find((x) => x.id === id)
+      const at = new Date().toISOString()
+      t.capa.effects = [...(t.capa.effects || []), { id: uid('e'), ok, value, note, ...(residual && { residual }), by: d.currentUserId, at }]
+      t.updatedAt = at
+      if (ok) return
+      Object.assign(t, { status: 'doing', due, returned: { at, by: d.currentUserId, text: `Chưa hiệu quả (${value}). ${note}` } })
+      delete t.doneAt
+      t.history = [...(t.history || []), { at, by: d.currentUserId, status: 'doing' }]
+      syncProgress(d.tasks, t)
+      rollup(d.tasks, t.parentId)
+    }, (prev) => `${ok ? 'Xác nhận hiệu quả' : 'Mở lại vì chưa hiệu quả'} "${prev.tasks.find((t) => t.id === id)?.title}": ${value}`, '#/capa'),
+
+  // ----- văn bản -----
+  saveDocument: (doc, base) =>
+    mutate((d) => {
+      const at = new Date().toISOString()
+      const old = d.documents.find((x) => x.id === doc.id)
+      const i = mergeInto(d.documents, doc, base)
+      if (i < 0) return void d.documents.unshift({ ...doc, id: doc.id || uid('d'), createdAt: at, createdBy: d.currentUserId })
+      // giữ dấu vết bản bị thay thế
+      const { rev, number, issuedAt, status, link, file } = old
+      if (['rev', 'number', 'issuedAt', 'status', 'link'].some((k) => (old[k] || '') !== (d.documents[i][k] || '')) || old.file?.fileId !== d.documents[i].file?.fileId)
+        d.documents[i] = { ...d.documents[i], versions: [...(old.versions || []), { id: uid('v'), rev, number, issuedAt, status, link, ...(file && { file }), at, by: d.currentUserId }] }
+    }, `Lưu văn bản "${doc.title}"`, '#/documents'),
+  deleteDocument: (id) => mutate((d) => { d.documents = d.documents.filter((x) => x.id !== id) }, 'Xóa văn bản', '#/documents'),
+
+  // ----- nhắc việc -----
+  // note trống: bỏ đánh dấu đã xử lý
+  handleReminder: (r, note) =>
+    mutate((d) => {
+      d.reminders ||= {}
+      if (note) d.reminders[r.key] = { by: d.currentUserId, at: new Date().toISOString(), note }
+      else delete d.reminders[r.key]
+    }, note ? `Đã xử lý nhắc việc "${r.title}": ${note}` : `Nhắc lại "${r.title}"`, '#/reminders'),
+
+  // ----- số liệu, báo cáo kỳ -----
+  // sửa số liệu thì phải xác nhận lại
+  saveMetric: (m, base) =>
+    mutate((d) => {
+      const i = mergeInto(d.metrics, m, base)
+      if (i < 0) d.metrics.unshift({ ...m, id: uid('m'), createdAt: new Date().toISOString(), createdBy: d.currentUserId })
+      else delete (d.metrics[i] = { ...d.metrics[i] }).confirmed
+    }, `Lưu số liệu "${m.name}"`, '#/metrics'),
+  confirmMetric: (id) =>
+    mutate((d) => { d.metrics.find((m) => m.id === id).confirmed = { by: d.currentUserId, at: new Date().toISOString() } }, (prev) => `Xác nhận số liệu "${prev.metrics.find((m) => m.id === id)?.name}"`, '#/metrics'),
+  deleteMetric: (id) => mutate((d) => { d.metrics = d.metrics.filter((m) => m.id !== id) }, 'Xóa số liệu', '#/metrics'),
+  saveReport: (r) =>
+    mutate((d) => { d.reports.unshift({ ...r, id: uid('b'), at: new Date().toISOString(), by: d.currentUserId, opinions: [] }) }, `Chốt báo cáo "${r.name}"`, '#/reports'),
+  addOpinion: (id, o) =>
+    mutate((d) => {
+      const r = d.reports.find((x) => x.id === id)
+      r.opinions = [...(r.opinions || []), { ...o, id: uid('o'), at: new Date().toISOString(), by: d.currentUserId }]
+    }, `Ghi ý kiến chỉ đạo: ${o.text}`, '#/reports'),
+  deleteReport: (id) => mutate((d) => { d.reports = d.reports.filter((r) => r.id !== id) }, 'Xóa báo cáo đã chốt', '#/reports'),
+
+  // ----- nhân sự -----
+  savePerson: (p, base) =>
+    mutate((d) => {
+      const i = mergeInto(d.people, p, base)
+      if (i >= 0) d.people[i] = { ...d.people[i], placeholder: false }
+      else d.people.push({ ...p, id: uid('u') })
+      // tổ chỉ còn hiệu lực khi tổ trưởng còn giữ vai trò và cùng khoa
+      for (const x of d.people) if (x.leadId && !(x.role === 'member' && d.people.some((l) => l.id === x.leadId && l.role === 'teamlead' && l.unitId === x.unitId))) delete x.leadId
+    }, `Lưu nhân sự ${p.name}`, '#/people'),
+  deletePerson: (id) =>
+    mutate((d) => {
+      d.people = d.people.filter((x) => x.id !== id)
+      for (const x of d.people) if (x.leadId === id) delete x.leadId
+    }, 'Xóa nhân sự', '#/people'),
+  saveUnit: (u, base, logText) =>
+    mutate((d) => {
+      if (mergeInto(d.units, u, base) < 0) d.units.push(u)
+    }, logText || `Lưu đơn vị ${u.name}`, logText ? '#/network' : '#/units'),
+
+  // ----- lộ trình -----
+  // round: đợt lập cùng lúc cho mốc này, có thể bỏ trống
+  saveMilestone: (m, base, round) =>
+    mutate((d) => {
+      const id = m.id || uid('m')
+      if (mergeInto(d.milestones, m, base) < 0) d.milestones.push({ ...m, id })
+      d.milestones.sort((a, b) => a.due.localeCompare(b.due))
+      if (round) pushRound(d, { ...round, milestone: id })
+    }, `Cập nhật mốc "${m.title}"${round ? `, lập dự thảo đợt "${round.name}"` : ''}`, '#/roadmap'),
+}
+
+export function useStore() {
+  const { state } = useSyncExternalStore(subscribe, getSnapshot)
+  return { state, api }
+}
+
+// ---------- selectors ----------
+export function useMe() {
+  const { state } = useStore()
+  return state.people.find((p) => p.id === state.currentUserId) || state.people[0]
+}
+
+export const unitName = (state, id) => state.units.find((u) => u.id === id)?.name || UNIT_BY_ID[id]?.name || id || '—'
+export const personName = (state, id) => state.people.find((p) => p.id === id)?.name || '—'
+export const stdTitle = (code) => STD_BY_CODE[code]?.title || ''

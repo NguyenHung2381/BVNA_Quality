@@ -1,0 +1,234 @@
+# Quản lý triển khai TCCS 01:2026/BYT – Tiêu chuẩn chất lượng nâng cao đối với bệnh viện
+
+Ứng dụng web (React + Vite) giúp Phòng Quản lý chất lượng và các khoa, phòng triển khai Kế hoạch áp dụng TCCS 01:2026/BYT.
+
+## Cài đặt
+
+Hai image Docker riêng, dùng PostgreSQL cài trực tiếp trên máy:
+
+- `bvna-quality-web` (`frontend/Dockerfile`, `frontend/nginx.conf`): giao diện, chạy bằng nginx ở cổng 3002, chuyển `/api` sang API.
+- `bvna-quality-api` (`server/Dockerfile`): API (Node.js, Express), không mở cổng ra ngoài.
+
+Quy tắc trong `frontend/src/lib`, `frontend/src/data` dùng cho cả hai, nên sửa ở đó thì dựng lại cả hai image.
+
+1. Tạo cơ sở dữ liệu, một lần. Lệnh đầu hỏi mật khẩu mới cho `bvna_quality` rồi mật khẩu của `postgres`:
+
+```powershell
+& "D:\PostgreSQL\18\bin\createuser.exe" -U postgres -P bvna_quality
+& "D:\PostgreSQL\18\bin\createdb.exe" -U postgres -O bvna_quality -E UTF8 -T template0 bvna_quality
+```
+
+2. Chép `server/.env.example` thành `server/.env`, điền `PGPASSWORD` và `ADMIN_PASSWORD`.
+3. Khởi động (chạy lại lệnh này mỗi khi cập nhật mã):
+
+```powershell
+docker compose up -d --build
+```
+
+Chỉ cập nhật một bên: thêm `web` hoặc `api` vào cuối lệnh.
+
+Mở http://localhost:3002, đăng nhập bằng `admin`. Lần chạy đầu tự tạo bảng, nạp đơn vị và nhân sự mặc định. Cấp tài khoản cho người khác ở **Tài khoản**, biểu tượng chìa khóa. Nút **Cấp tài khoản trưởng đơn vị** cấp một lần cho mọi trưởng đơn vị chưa có tài khoản; mật khẩu chỉ hiện lúc đó, tải về Excel để phát.
+
+Để demo, đặt `DEMO_SWITCH=1` trong `server/.env` rồi chạy lại lệnh trên: người đăng nhập bằng tài khoản quản trị chọn được nhân sự bất kỳ ở thanh trên cùng để dùng hệ thống với vai đó, không cần cấp tài khoản. Nhật ký ghi tên người được chọn, nên tắt khi dùng với dữ liệu thật.
+
+Máy khác trong mạng mở `http://<IP máy này>:3002`. Muốn chỉ máy này mở được, tạo tệp `.env` cạnh `compose.yaml`, ghi `WEB_BIND=127.0.0.1:3002`.
+
+Sao lưu định kỳ bằng `pg_dump` cơ sở dữ liệu `bvna_quality` (gồm cả tệp minh chứng).
+
+### Chạy thật, chung máy chủ với RMS
+
+RMS đã dùng `8081` (web), `127.0.0.1:3001` (API) và `5432` (PostgreSQL), nên hệ thống này dùng `8082`. Mã nguồn đặt ở `/data/code/BVNA_Quality`, không chép `node_modules`, `backup` và `server/.env` của máy lập trình. Các lệnh dưới chạy trên máy chủ, mỗi bước làm một lần.
+
+1. Kiểm tra cổng 8082 còn trống (không in ra dòng nào):
+
+```bash
+sudo ss -H -ltnp 'sport = :8082'
+```
+
+2. Tạo cơ sở dữ liệu (lệnh đầu hỏi mật khẩu mới):
+
+```bash
+sudo -u postgres createuser -P bvna_quality
+sudo -u postgres createdb -O bvna_quality -E UTF8 -T template0 bvna_quality
+```
+
+3. Cho container kết nối PostgreSQL. Thêm vào cuối tệp, không sửa khối quy tắc của RMS vì script cài RMS ghi lại khối đó:
+
+```bash
+sudo cp -p /etc/postgresql/18/main/pg_hba.conf /etc/postgresql/18/main/pg_hba.conf.truoc-bvna
+for n in 172.17.0.0/16 172.18.0.0/15 172.20.0.0/14 172.24.0.0/13; do echo "host bvna_quality bvna_quality $n scram-sha-256"; done | sudo tee -a /etc/postgresql/18/main/pg_hba.conf
+sudo systemctl reload postgresql@18-main
+sudo -u postgres psql -c "select line_number, error from pg_hba_file_rules where error is not null"   # phải trống
+```
+
+4. Chép `server/.env.example` thành `server/.env`, điền `PGPASSWORD`, `ADMIN_PASSWORD`, để trống `DEMO_SWITCH`, rồi `chmod 600 server/.env`.
+5. Đặt cổng và khởi động:
+
+```bash
+echo 'WEB_BIND=8082' > .env
+docker compose up -d --build
+curl -fsS http://127.0.0.1:8082/api/health   # {"ok":true}
+```
+
+6. Mở 8082 cho proxy HTTPS `<IP proxy>` trong tường lửa cổng Docker của RMS. Xem dòng `ALLOW` trước: nếu `8081@` của RMS ghi IP khác thì dùng IP đó, vì proxy có thể gọi vào bằng địa chỉ khác địa chỉ trong DNS. Lệnh `sed` chỉ thêm, giữ nguyên cổng của RMS:
+
+```bash
+cat /etc/rms/docker-ports.conf
+sudo sed -i 's/^ALLOW="\(.*\)"$/ALLOW="\1 8082@<IP proxy>"/' /etc/rms/docker-ports.conf
+cat /etc/rms/docker-ports.conf   # phải còn 8081 của RMS
+sudo systemctl reload rms-firewall-ports
+```
+
+Không có `/etc/rms/docker-ports.conf` nghĩa là máy chủ chưa bật tường lửa này: 8082 đang mở cho cả mạng, cần chặn bằng cách khác. Chạy lại `setup-server.sh` (bước `ports`) hoặc `firewall-ports.sh apply --allow` của RMS sẽ ghi đè danh sách, phải làm lại bước này.
+
+7. Trên proxy HTTPS `<IP proxy>` (443), chuyển tên miền về `http://<IP máy chủ>:8082`: giữ nguyên `Host`, gửi `X-Forwarded-Proto: https` để cookie đăng nhập có cờ `Secure`, cho tải lên 300 MB.
+8. Thêm `bvna_quality` vào lịch `pg_dump` hằng ngày: bản sao lưu của RMS chỉ gồm `rms_hospital`.
+
+### Lập trình
+
+```bash
+docker compose up -d --build   # API qua cổng 3002
+cd frontend; npm install; npm run dev   # giao diện ở http://localhost:5175, tự chuyển /api sang cổng 3002
+```
+
+Test máy chủ: đặt `PGUSER`, `PGPASSWORD`, `PGDATABASE` rồi `npm test` trong `server/` (dùng schema riêng, tự xóa).
+
+| Tệp | Việc |
+|---|---|
+| `frontend/src/store.jsx` | Các thao tác nghiệp vụ |
+| `frontend/src/components/ui.jsx` | Thành phần giao diện dùng chung: `PageHead`, `Stat`, `SearchBox`, `Options`, `Modal`, `ModalFoot`, `Field`, `ResultPicker`, `RiskMatrix`, `FileInput`… |
+| `frontend/src/components/DataTable.jsx` | Bảng dùng chung: `Table` (thường), `DataTable` (có phân trang) |
+| `frontend/src/lib/sync.js` | Hiện thao tác ngay, gửi lên máy chủ theo thứ tự, 15 giây hỏi thay đổi mới một lần |
+| `frontend/src/lib/records.js` | Tách trạng thái thành bản ghi, gộp khi nhiều người cùng sửa |
+| `frontend/src/lib/perm.js` | Quy tắc phân quyền, dùng chung cho giao diện và máy chủ |
+| `frontend/src/lib/view.js` | Ai xem được dữ liệu nào, mở được trang nào |
+| `frontend/src/lib/rules.js` | Quy tắc chấm, xếp mức, ma trận nguy cơ, Không áp dụng |
+| `frontend/src/lib/criteria.js` | Bật, tắt tiêu chí áp dụng theo kỳ; sửa nội dung, bổ sung tiêu chí; nhập, xuất Excel |
+| `frontend/src/lib/xlsx.js` | Đọc, ghi tệp .xlsx, không dùng thư viện |
+| `frontend/src/lib/dossier.js` | Trạng thái hồ sơ tiêu chuẩn, điều kiện gửi và phê duyệt |
+| `server/policy.js` | Kiểm tra quyền từng thay đổi ở máy chủ |
+
+### API
+
+| API | Việc |
+|---|---|
+| `POST /api/login` `{username, password}`, `POST /api/logout`, `GET /api/me` | Đăng nhập bằng cookie, phiên 7 ngày |
+| `POST /api/password` `{current, password}` | Tự đổi mật khẩu |
+| `POST /api/switch` `{personId}` | Quản trị chuyển nhanh tài khoản khi demo (`DEMO_SWITCH=1`) |
+| `GET /api/state` | `{state, versions, demo}`; `state` đúng hình dạng trong `frontend/src/store.jsx`, chỉ gồm phần người đăng nhập được xem |
+| `POST /api/changes` `{changes: [{collection, id, data, version}], log, link, op}` | Ghi một nhóm thay đổi, được hết hoặc không ghi gì. `data: null` là xóa; bỏ `version` khi tạo mới; 409 nếu người khác đã sửa trước. `op` là mã thao tác, gửi lại không bị ghi hai lần |
+| `POST /api/files` (nội dung tệp, tiêu đề `X-File-Name`), `GET`/`DELETE /api/files/:id` | Tệp minh chứng, tối đa 20 MB. Không xóa được tệp đang dùng |
+| `GET /api/accounts`, `PUT /api/accounts/:personId` `{username, password}` | QLCL, Ban Giám đốc cấp tài khoản cho nhân sự |
+| `POST /api/accounts/heads` | Cấp tài khoản cho mọi trưởng đơn vị chưa có, trả `[{personId, username, password}]` một lần duy nhất |
+| `POST /api/import` | Nhận tệp "Sao lưu ra tệp" của giao diện, **thay thế** toàn bộ dữ liệu |
+
+`collection`: `people`, `units`, `rounds`, `milestones`, `tasks`, `support`, `documents`, `overrides`, `resp`, `work`, `metrics`, `reports`, `dossiers` (mã `<kỳ>/<tiêu chuẩn>`), `unitChecks` (mã `<kỳ>/<đơn vị>/<tiêu chuẩn>`), `assessments` (mã `<kỳ>/<tiêu chuẩn>#<tiêu chí>`).
+
+## Dữ liệu nạp sẵn
+
+- `frontend/src/data/tccs.json`: **112 tiêu chuẩn, 2.026 tiêu chí** nguyên văn (mục đích, mô tả Mức 1/2/3, từng tiêu chí kèm số trang), trích từ văn bản ban hành kèm QĐ 3757/QĐ-BYT. Số tiêu chí M1/M2/M3 của từng tiêu chuẩn đã đối chiếu khớp 100% với Phụ lục 1 của Kế hoạch.
+- `frontend/src/data/plan.json`: đơn vị chủ trì, phối hợp, lãnh đạo chỉ đạo, mức ưu tiên, nội dung trọng tâm theo Phụ lục 1.
+- `frontend/src/data/catalog.js`: lộ trình (mục Tiến độ thực hiện), hạn văn bản theo ưu tiên.
+
+## Luồng làm việc
+
+Menu xếp theo đúng thứ tự các bước, mỗi vai trò chỉ thấy phần của mình:
+
+1. **Phân công**: chọn kỳ và phạm vi, giao tiêu chuẩn cho đơn vị kèm yêu cầu, bấm **Gửi phân công**; khoa nhận hoặc trả lại, cử đầu mối từng tiêu chí.
+2. **Thực hiện**: khoa chia việc, làm, nộp minh chứng. Khoa chưa nhận thì chưa làm, chưa chấm được.
+3. **Tự đánh giá**: trưởng khoa xem minh chứng đầu mối nộp rồi chấm Đạt, Không đạt; chấm xong là duyệt, chưa đủ thì trả lại đầu mối. Trưởng khoa tự làm thì nộp xong chấm luôn. Ngoài kỳ chấm điểm, trưởng khoa chỉ duyệt minh chứng, khi mở kỳ thì chấm bổ sung.
+4. **Thẩm định, phê duyệt**: khoa gửi hồ sơ tiêu chuẩn, Phòng QLCL thẩm định, Ban Giám đốc quyết định tiêu chí cần khắc phục rồi phê duyệt.
+5. **Khắc phục**: xử lý tiêu chí Không đạt mà Ban Giám đốc đã quyết định khắc phục.
+
+**Việc của tôi** gom mọi bước đang chờ người đăng nhập.
+
+## Chức năng
+
+| Mục | Nội dung |
+|---|---|
+| Tổng quan | Tiến độ chấm, số Đạt/Không đạt, xếp mức dự kiến của bệnh viện (mục 5.4), kết quả theo mức, chương, đơn vị; tiêu chuẩn Ưu tiên 1; việc của tôi; mốc sắp tới |
+| Tiêu chuẩn, tiêu chí | Phiên bản tiêu chuẩn, Phần, Chương, Nhóm, trang nguồn. Lọc theo chương, đơn vị, lãnh đạo, ưu tiên, mức đạt, kết quả; tìm kiếm không dấu trong 2.026 tiêu chí. Trang chi tiết: chấm Đạt/KĐ, bằng chứng, lấy mẫu (tự tính ≥ 80%), ma trận nguy cơ (Bảng 3), khoảng trống, giải pháp, người phụ trách, hạn; gợi ý kết quả theo quy tắc 5.2; tạo hàng loạt công việc cho tiêu chí đã có quyết định khắc phục; so sánh các kỳ |
+| Đợt triển khai | Mỗi tiêu chí thuộc một đợt, tự suy ra từ mức và ưu tiên: Đợt 1 (Mức 1, Ưu tiên 1, hạn 30/6/2027), Đợt 2 (Mức 1, Ưu tiên 2–3, hạn 30/9/2027), Đợt 3 (Mức 2, hết 2028), Đợt 4 (Mức 3, hết 2030). Hạn đổi theo mốc tương ứng ở Lộ trình, kể cả hạn mục tiêu của đầu mối; thời hạn riêng ghi ở thẻ Phân công áp dụng cho mọi mức. Lọc theo đợt ở Tiêu chuẩn, tiêu chí |
+| Phạm vi áp dụng | Tiêu chuẩn áp dụng hay không, quyết định riêng cho từng kỳ, có căn cứ và người quyết định |
+| Bộ tiêu chí (menu Quản trị, người có quyền phân công) | Toàn bộ 2.026 tiêu chí, lọc theo chương, mức, trạng thái; chọn nhiều tiêu chí rồi ghi Áp dụng hoặc Không áp dụng kèm căn cứ, riêng cho kỳ đang chọn (ở đợt phân loại thì ghi cho mọi kỳ chưa chốt). Tiêu chí không áp dụng ẩn ở mọi trang, biểu mẫu Excel và không nằm trong mẫu số; kết quả đã chấm vẫn giữ, áp dụng lại thì hiện lại. Tắt hết tiêu chí thì cả tiêu chuẩn không áp dụng. Hồ sơ đã gửi thẩm định thì giữ nguyên bộ tiêu chí. Bảng chia trang theo tiêu chuẩn, mở từng tiêu chuẩn để xem tiêu chí và bật, tắt ngay ở cuối dòng. Sửa được nội dung tiêu chí (lấy lại nguyên văn TCCS được) và bổ sung tiêu chí riêng của bệnh viện, đều kèm căn cứ; tiêu chí bổ sung tính vào tỷ lệ từ các kỳ chưa chốt, kỳ đã chốt và hồ sơ đã gửi thẩm định không đổi, không xóa được mà chỉ chuyển sang Không áp dụng. Mọi nơi đếm tiêu chí lấy từ `critsOf`, tra nội dung theo số lấy từ `critOf`, `allCrits` trong `frontend/src/lib/rules.js` Nút **Nhập Excel**: tải tệp .xlsx của kỳ đang chọn, sửa trạng thái, nội dung hoặc thêm dòng bổ sung (cột Mã chỉ ghi mã tiêu chuẩn), chọn lại tệp, xem trước rồi lưu; có dòng sai thì không lưu dòng nào; dòng xóa khỏi tệp, ô để trống thì giữ nguyên. Tệp cũ hơn dữ liệu hiện tại sẽ đưa tiêu chí về như trong tệp, nên luôn tải tệp mới trước khi sửa |
+| Đợt phân loại (trong Kỳ đánh giá) | Đợt đầu tiên, trước kỳ tự đánh giá nền, để hoàn tất thẻ Phân công của từng tiêu chuẩn: phạm vi áp dụng (ghi luôn cho các kỳ chưa chốt), đơn vị chủ trì, hỗ trợ, lãnh đạo, thời hạn, khoa xác nhận, đầu mối. Không chấm điểm, không có hồ sơ. Theo dõi số tiêu chuẩn đã đủ, tiêu chuẩn nào còn thiếu gì; sắp hết hạn thì nhắc khoa và Phòng QLCL |
+| Kỳ đánh giá | Dự thảo, mở (Phòng QLCL hoặc Ban Giám đốc, ghi căn cứ), chốt (khi mọi hồ sơ áp dụng đã phê duyệt), mở lại; phạm vi, mức phải đánh giá, tỷ lệ Đạt tối thiểu và Không đạt tối đa từng mức (bỏ trống thì theo mục 5.4 TCCS: Đạt ≥ 80%, Không đạt ≤ 5%; chỉ đặt % Đạt thì không xét % Không đạt), phiên bản tiêu chuẩn; sao chép kết quả kỳ trước |
+| Phân công | Chủ trì, phối hợp, lãnh đạo, ưu tiên, thời hạn riêng, đầu mối; đổi chủ trì phải ghi lý do và gửi lại. Tiêu chuẩn chưa có lãnh đạo chỉ đạo thì phải phân ngay lúc giao khoa, chưa phân thì chưa gửi được cho khoa. Yêu cầu của Phòng QLCL (việc cần làm, minh chứng cần có, hạn) ghi ở tiêu chuẩn, mức hoặc tiêu chí, cấp dưới để trống thì theo cấp trên, hiện ngay trong việc của khoa. Từ lúc gửi, khoa có 3 ngày làm việc (chưa trừ ngày lễ) để nhận hoặc trả lại; quá hạn thì báo Phòng QLCL, không tự nhận thay. Khoa trả lại cả phạm vi hoặc từng tiêu chí, mỗi tiêu chí một lý do, phần còn lại vẫn nhận. Phòng QLCL chuyển khoa khác, hoặc giữ nguyên kèm lý do thì khoa phải nhận. Khoa hỗ trợ nhận hoặc từ chối kèm lý do (từ chối rồi vẫn nhận lại được, đã nhận thì không từ chối nữa), không có hạn và không chặn khoa chủ trì; bị từ chối thì Phòng QLCL đổi khoa hỗ trợ |
+| Thẩm định, phê duyệt | Hồ sơ tự đánh giá theo từng tiêu chuẩn. Phân công thẩm định chéo hàng loạt: chọn nhiều người, hệ thống chia đều hồ sơ đã gửi, không giao cho người đã làm hồ sơ đó hoặc người cùng đơn vị chủ trì (trừ Phòng QLCL) |
+| Khoa tự đánh giá | Phòng QLCL phân tiêu chí của kỳ cho nhiều khoa (phân được từ lúc kỳ còn dự thảo). Từng khoa tự chấm Đạt, Không đạt và ghi chú; QLCL xem ngay số liệu theo khoa, tiêu chí nào ở khoa nào chưa đạt. Khoa còn tiêu chí chưa chấm thì mọi người trong khoa thấy ở Việc của tôi và chuông; Nhắc việc báo từ 14 ngày trước hạn của kỳ. Hồ sơ tiêu chuẩn thẩm định xong thì Ban Giám đốc giao khắc phục cho khoa đó; QLCL giao được khi tiêu chí đã có quyết định khắc phục. Kết quả này tách riêng, không thay kết quả chung do đơn vị chủ trì chấm |
+| Nguy cơ | Ma trận nguy cơ của các tiêu chí Không đạt, giao xử lý tiêu chí đã có quyết định khắc phục |
+| Khắc phục & cải tiến | Nguyên nhân, giải pháp, nguồn lực, chỉ số, kết quả đo, nguy cơ còn lại. Có minh chứng mới xác nhận hiệu quả được; chưa hiệu quả thì mở lại việc |
+| Nhắc việc | Mốc, khoa tự đánh giá, hồ sơ, công việc, hỗ trợ, văn bản sắp hoặc quá hạn, kèm người nhận và kết quả xử lý. Danh sách tính từ dữ liệu gốc (`frontend/src/lib/remind.js`), không gửi email hay tin nhắn |
+| Lịch sử nghiệp vụ | Ai đổi gì, lúc nào; bấm Đối chiếu để xem từng trường trước và sau. Chỉ có từ bản này trở đi, và không nằm trong tệp sao lưu |
+| Công việc | Giao việc gắn tiêu chuẩn/tiêu chí, Kanban kéo thả, danh mục kiểm tra, trao đổi, nghiệm thu; khối lượng theo người; xuất Excel |
+| Nhiệm vụ được giao (Không gian khoa) | Ban Giám đốc / QLCL giao nhiệm vụ cho trưởng khoa → trưởng khoa chia việc cho tổ trưởng, nhân viên (người làm, hạn, kết quả cần có) và cử một nhân viên theo dõi tiến độ → tổ trưởng chia tiếp cho nhân viên trong tổ (Việc của tôi → Cần làm → Chia việc) và nghiệm thu → người theo dõi cập nhật, nhắc việc → trưởng khoa nghiệm thu từng việc, báo cáo hoàn thành → người giao nghiệm thu. Tiến độ nhiệm vụ tự tính từ các việc con |
+| Văn bản & minh chứng | Sổ đăng ký quy trình/quy định (dự thảo → chờ ban hành → đã ban hành), số hiệu, ngày ban hành, hạn rà soát, kỳ sử dụng, tệp đính kèm, các phiên bản trước; đánh dấu văn bản hết hiệu lực, quá hạn rà soát, sai kỳ; gắn vào tiêu chí làm bằng chứng. Thẻ Còn thiếu liệt kê tiêu chí Mức 1 Không đạt cần văn bản, theo đợt và đơn vị, kèm hạn, tình trạng soạn thảo và nút giao việc |
+| Chỉ số & số liệu | Số liệu nhập tay kèm nguồn, kỳ và người xác nhận. Chỉ số có mục tiêu (từ trở lên hoặc trở xuống), so với lần đo trước; nút Kỳ sau chép lại chỉ số để nhập tháng tiếp theo |
+| Lộ trình | Các mốc 2026–2030 theo Kế hoạch, theo dõi hạn Ưu tiên 1 (30/6/2027) và Ưu tiên 2–3 (30/9/2027). Mốc tự đánh giá (nền, lần 2, Mức Nâng cao) tính theo kỳ gắn với mốc, lập kỳ ngay tại mốc với thông tin điền sẵn; mốc khác tính theo kỳ đang chọn (`frontend/src/lib/roadmap.js`). Mốc tập huấn ghi từng buổi và người đã dự. Mỗi mốc gắn được văn bản căn cứ, số tiêu chí từng đơn vị chủ trì phải làm, nút mở nơi làm việc và nút giao việc |
+| Đơn vị khoa phòng | 62 khoa phòng theo danh mục của bệnh viện: mã, tên, loại. Phòng chức năng, hội đồng không có mã khoa nên không hiện ở đây, vẫn dùng khi phân công |
+| Tài khoản | Người tham gia theo từng đơn vị, tài khoản đăng nhập, vai trò: Ban Giám đốc, Phòng QLCL, Quản trị hệ thống, Trưởng đơn vị, Tổ trưởng, Thành viên |
+| Mạng lưới quản lý chất lượng | Người của từng khoa, phòng trong Mạng lưới QLCL và một đầu mối trực tiếp, khoa phòng nào chưa có. Đầu mối trực tiếp phụ trách mọi tiêu chí đơn vị chủ trì chưa chỉ định người riêng; đổi người thì phần đó chuyển theo ngay |
+| Báo cáo | Biểu mẫu tự đánh giá (Phụ lục 2), tổng hợp 112 tiêu chuẩn, danh sách Không đạt, kết quả theo đơn vị (tiêu chí tính cho khoa chủ trì tiêu chí, mức tính cho khoa chủ trì tiêu chuẩn), công việc mở (Excel); báo cáo tiến độ gửi Ban Chỉ đạo (in/PDF), lọc theo đơn vị, ưu tiên, mức tiêu chí; chốt báo cáo kỳ (giữ nguyên số liệu) và ghi ý kiến chỉ đạo |
+| Hệ thống | Sao lưu/khôi phục tệp JSON, quy tắc chấm và ma trận nguy cơ |
+
+## Hồ sơ tự đánh giá
+
+Mỗi tiêu chuẩn trong một kỳ là một hồ sơ: đang lập → chờ thẩm định → đang thẩm định → chờ phê duyệt → đã phê duyệt. Thẩm định viên trả bổ sung thì ghi lý do theo từng tiêu chí, khoa sửa rồi gửi lại.
+
+Lúc tự đánh giá, kết quả tự lưu và gửi được hồ sơ mà chưa cần giao việc khắc phục; tiêu chí Không đạt chỉ cần khoảng trống và mức nguy cơ. Thẩm định xong, Ban Giám đốc quyết định từng tiêu chí Không đạt: khắc phục (hệ thống giao việc luôn) hoặc chưa khắc phục kỳ này (phải ghi lý do). Quyết định đủ mới phê duyệt được. Hồ sơ gửi lại thì phải quyết định lại.
+
+Thẩm định chỉ làm một lần, ở hồ sơ. Từng tiêu chí đi đến "Khoa đã duyệt", sau đó trạng thái lấy theo hồ sơ (`frontend/src/lib/work.js`). Hồ sơ bị trả thì tiêu chí được nêu lý do quay về đầu mối; còn tiêu chí chờ khoa duyệt hoặc đang bị trả thì chưa gửi được hồ sơ.
+
+- Gửi từng phần: tiêu chí nào đủ kết quả và căn cứ thì trưởng đơn vị chủ trì tiêu chuẩn (hoặc chủ trì riêng tiêu chí đó) gửi trước được, chỉ tiêu chí đã gửi bị khóa (`dossiers[...].parts`). Thẩm định viên xem và trả lại từng tiêu chí ngay, nhưng trình duyệt vẫn theo cả hồ sơ, sau khi đơn vị chủ trì tiêu chuẩn gửi đủ.
+- Chỉ gửi được cả hồ sơ khi mọi tiêu chí thuộc phạm vi kỳ đã có kết quả và căn cứ. Hồ sơ đã gửi thì khóa phần chấm cho đến khi trả lại.
+- Tiêu chí tuân thủ cần kỳ và khu vực lấy mẫu, ít nhất 1 mẫu (`SAMPLE_MIN` trong `frontend/src/lib/rules.js`); từ 80% mẫu đáp ứng mới ghi Đạt được.
+- Không áp dụng chỉ ghi ở Bộ tiêu chí hoặc Phạm vi áp dụng, phải có căn cứ; khi chấm chỉ có Đạt, Không đạt. Kết quả Không áp dụng của bản cũ coi là chưa chấm, giữ bằng chứng.
+- Mức chất lượng là dự kiến cho đến khi mọi hồ sơ áp dụng được phê duyệt. Còn tiêu chí chưa chấm thì hiện "Chưa đủ dữ liệu".
+
+## Phân quyền
+
+Theo vai trò của người đăng nhập, kiểm tra ở cả giao diện và máy chủ.
+
+Phạm vi xem:
+
+- Ban Giám đốc, Phòng QLCL: toàn viện, mọi trang.
+- Trưởng đơn vị: tiêu chí đơn vị chủ trì, phối hợp, hỗ trợ, được giao việc; chủ trì cả tiêu chuẩn thì thấy đủ tiêu chí để gửi hồ sơ.
+- Tổ trưởng, Thành viên: chỉ tiêu chí phân cho chính mình (đầu mối, phụ trách khắc phục, công việc, hỗ trợ). Không có Không gian khoa. Quy tắc ở `visibleCrits` trong `frontend/src/lib/view.js`; máy chủ lọc theo tiêu chuẩn, giao diện lọc tiếp theo tiêu chí.
+- Người được phân công thẩm định thấy cả tiêu chuẩn đó.
+- Ba vai trò trên xem kèm công việc, văn bản, hồ sơ liên quan. Không có Tổng quan, Tiến độ, Báo cáo, Lịch sử, Kỳ đánh giá, Lộ trình, Hệ thống. Bảng phân công và họ tên nhân sự toàn viện vẫn gửi về trình duyệt; điện thoại, email đơn vị khác thì không.
+- Quản trị hệ thống: Đơn vị khoa phòng, Tài khoản, việc của mình, nhắc việc.
+
+Quyền riêng từng người, Ban Giám đốc, Phòng QLCL và Quản trị hệ thống đánh dấu ở Tài khoản, Sửa nhân sự, mục Quyền: xem toàn viện; phân công; thẩm định; quản lý đơn vị và tài khoản. Ô đã đánh dấu sẵn theo vai trò, chỉ phần khác vai trò được lưu. Không ai tự đổi quyền của mình; người được cấp riêng quyền quản lý tài khoản không sửa được người có quyền cao hơn và không cấp quyền cho người khác.
+
+Quyền thao tác theo vai trò:
+
+- Ban Giám đốc, Phòng QLCL: sửa phân công, quản lý mọi đơn vị. Riêng quyết định khắc phục, phê duyệt hồ sơ và ghi ý kiến chỉ đạo chỉ Ban Giám đốc làm được, nên cần ít nhất một tài khoản Ban Giám đốc. Mở kỳ phải ghi căn cứ, mở lại kỳ đã chốt phải ghi lý do.
+- Quản trị hệ thống: đơn vị, nhân sự, tài khoản. Không chấm điểm, không thẩm định, không khôi phục dữ liệu.
+- Phòng QLCL thẩm định mọi hồ sơ, kể cả tiêu chuẩn phòng chủ trì, nhưng phải là người khác với người đã làm, duyệt minh chứng hoặc gửi hồ sơ, nên phòng cần ít nhất hai tài khoản. Ban Giám đốc phê duyệt, không thẩm định.
+- Trưởng đơn vị chủ trì tự làm thì nộp là chuyển thẳng, không qua bước khoa duyệt, và ghi rõ "Trưởng khoa trực tiếp thực hiện".
+- Không ai tự duyệt việc của mình: người nộp minh chứng không tự duyệt, người gửi không thẩm định hồ sơ đó, người thực hiện không tự xác nhận hiệu quả.
+- Trưởng đơn vị: chấm tiêu chuẩn, tiêu chí đơn vị chủ trì (trong khoa chỉ trưởng đơn vị được chấm), phân công nhiệm vụ được giao trong đơn vị, nghiệm thu việc của đơn vị (không tự nghiệm thu nhiệm vụ cấp trên giao cho mình).
+- Mạng lưới QLCL của một đơn vị: trưởng đơn vị đó, Phòng QLCL, Ban Giám đốc và người có quyền phân công đổi được. Quản trị hệ thống thì không, vì đầu mối được làm, nộp minh chứng tiêu chí.
+- Tổ trưởng: nhận việc trưởng đơn vị phân công, tự làm hoặc chia tiếp cho nhân viên trong tổ, nghiệm thu việc đã chia rồi báo cáo trưởng đơn vị. Trưởng đơn vị xếp nhân viên vào tổ ở Tài khoản; nhân viên chưa xếp tổ thì tổ trưởng nào trong khoa cũng chia việc được.
+- Người theo dõi tiến độ (tổ trưởng hoặc nhân viên được cử theo từng nhiệm vụ): cập nhật tiến độ, nhắc người thực hiện; không sửa nội dung, hạn và không nghiệm thu.
+- Thành viên: nộp minh chứng tiêu chí mình làm đầu mối (không chấm), cập nhật việc được giao, chuyển "Chờ nghiệm thu".
+
+## Dữ liệu của phiên bản cũ
+
+Bản trước lưu trong trình duyệt của từng máy. Dữ liệu đó vẫn còn: mở **Hệ thống → Sao lưu dữ liệu** trên đúng máy và địa chỉ cũ, bấm "Tải dữ liệu cũ về tệp", rồi quản trị dùng "Khôi phục từ tệp". Khôi phục **thay thế** toàn bộ dữ liệu trên máy chủ, không gộp nhiều máy.
+
+## Nhiệm vụ cụ thể
+
+Khi giao hoặc chia việc, trưởng khoa, tổ trưởng ghi mục tiêu cần đạt và các nhiệm vụ cụ thể (nội dung, mục tiêu, hạn) cho từng người. Nhân viên thấy danh sách này khi mở việc, đánh dấu từng nhiệm vụ đã xong và không sửa được nội dung người giao ghi; bước tự thêm nằm ở danh sách riêng. Người giao sửa sau bằng "Sửa nhiệm vụ" trong màn chi tiết.
+
+Giao việc cho người khác phải ghi ít nhất một nhiệm vụ cụ thể (giao mới, phân công, chia việc trong tổ, nhận yêu cầu hỗ trợ). Việc khắc phục tạo hàng loạt lấy từng dòng giải pháp làm nhiệm vụ cụ thể.
+
+Tiến độ không nhập tay: bằng số nhiệm vụ cụ thể đã xong trên tổng số người giao ghi, các nhiệm vụ tính như nhau. Bước người làm tự thêm không tính (trừ việc tự giao cho mình). Việc chưa ghi nhiệm vụ cụ thể giữ 0% đến khi nộp nghiệm thu; việc đã chia xuống dưới lấy trung bình các việc con. Cách tính nằm ở `stepProgress`, `syncProgress` trong `frontend/src/lib/taskflow.js`.
+
+## Báo cáo kết quả và minh chứng
+
+Người làm mở việc hoặc mục tiêu trong **Việc của tôi** để nhập việc đã làm, kết quả, minh chứng (tệp, đường dẫn, văn bản đã đăng ký, mô tả), số liệu, khó khăn, rồi lưu nháp hoặc nộp. Cần có kết quả hoặc ít nhất một minh chứng mới nộp được. Màn này chỉ hiện mục tiêu được giao. Ở trang tiêu chuẩn, phần nhập này nằm ngay trong từng tiêu chí, tự lưu khi rời ô nhập.
+
+Ô "Công việc đã thực hiện" và "Kết quả đạt được" là ô soạn thảo có định dạng (TipTap, `frontend/src/components/RichText.jsx`), dán được từ Word. Dữ liệu lưu cả chữ thuần (dùng cho tìm kiếm, phần chấm, xuất Excel) và bản có định dạng.
+
+Tệp minh chứng (tối đa 20 MB mỗi tệp) lưu trên máy chủ, trong PostgreSQL.

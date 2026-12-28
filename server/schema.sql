@@ -1,0 +1,48 @@
+-- Chạy mỗi lần khởi động, nên mọi lệnh phải chạy lại được nhiều lần.
+
+-- Mỗi bản ghi nghiệp vụ (nhân sự, công việc, kết quả chấm…) là một dòng JSON, đúng hình dạng frontend đang dùng.
+create table if not exists records (
+  collection text not null,
+  id         text not null,
+  data       jsonb not null,
+  version    integer not null default 1,
+  seq        bigint generated always as identity,
+  updated_by text,
+  updated_at timestamptz not null default now(),
+  primary key (collection, id)
+);
+
+create table if not exists accounts (
+  person_id     text primary key,
+  username      text not null unique,
+  password_hash text not null
+);
+
+create table if not exists sessions (
+  token_hash text primary key,
+  person_id  text not null references accounts on delete cascade,
+  expires_at timestamptz not null
+);
+-- người mà quản trị đang đóng vai khi demo (DEMO_SWITCH=1)
+alter table sessions add column if not exists acting_as text;
+
+create table if not exists activity (
+  id      bigint generated always as identity primary key,
+  at      timestamptz not null default now(),
+  user_id text,
+  text    text not null,
+  link    text,
+  op      text unique -- mã thao tác do giao diện sinh, để gửi lại khi mất phản hồi không bị ghi hai lần
+);
+
+-- từng trường trước và sau khi đổi, để đối chiếu trong nhật ký
+alter table activity add column if not exists changes jsonb;
+
+create table if not exists files (
+  id          text primary key,
+  name        text not null,
+  type        text not null,
+  data        bytea not null,
+  uploaded_by text,
+  created_at  timestamptz not null default now()
+);

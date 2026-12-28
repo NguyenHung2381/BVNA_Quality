@@ -6,8 +6,17 @@
 
 Hai image Docker riêng, dùng PostgreSQL cài trực tiếp trên máy:
 
-- `bvna-quality-web` (`frontend/Dockerfile`, `frontend/nginx.conf`): giao diện, chạy bằng nginx ở cổng 3002, chuyển `/api` sang API.
-- `bvna-quality-api` (`server/Dockerfile`): API (Node.js, Express), không mở cổng ra ngoài.
+- `bvna-quality-web` (`frontend/Dockerfile`, `frontend/nginx.conf`): giao diện, chạy bằng nginx ở cổng 8083, chuyển `/api` sang API.
+- `bvna-quality-api` (`server/Dockerfile`): API (Node.js, Express) ở `127.0.0.1:3002`, máy khác không gọi thẳng được.
+
+Cổng xếp cạnh RMS để chạy chung máy. Máy chủ còn dùng `8080` (đánh giá nhân lực), `8081` (HRM), `8086`, `8087`, `8088` (ĐGVS):
+
+| | RMS | Hệ thống này | Đổi trong `.env` cạnh `compose.yaml` |
+|---|---|---|---|
+| Web | `8082` | `8083` | `FRONTEND_BIND` |
+| API (chỉ máy này) | `127.0.0.1:3001` | `127.0.0.1:3002` | `BACKEND_BIND` |
+| Giao diện khi lập trình | `5173` | `5175` (`5174` các dự án khác đã dùng) | |
+| PostgreSQL | `5432` | `5432`, cơ sở dữ liệu `bvna_quality` | |
 
 Quy tắc trong `frontend/src/lib`, `frontend/src/data` dùng cho cả hai, nên sửa ở đó thì dựng lại cả hai image.
 
@@ -27,22 +36,34 @@ docker compose up -d --build
 
 Chỉ cập nhật một bên: thêm `web` hoặc `api` vào cuối lệnh.
 
-Mở http://localhost:3002, đăng nhập bằng `admin`. Lần chạy đầu tự tạo bảng, nạp đơn vị và nhân sự mặc định. Cấp tài khoản cho người khác ở **Tài khoản**, biểu tượng chìa khóa. Nút **Cấp tài khoản trưởng đơn vị** cấp một lần cho mọi trưởng đơn vị chưa có tài khoản; mật khẩu chỉ hiện lúc đó, tải về Excel để phát.
+Mở http://localhost:8083, đăng nhập bằng `admin`. Lần chạy đầu tự tạo bảng, nạp đơn vị và nhân sự mặc định. Cấp tài khoản cho người khác ở **Tài khoản**, biểu tượng chìa khóa. Nút **Cấp tài khoản trưởng đơn vị** cấp một lần cho mọi trưởng đơn vị chưa có tài khoản; mật khẩu chỉ hiện lúc đó, tải về Excel để phát.
 
 Để demo, đặt `DEMO_SWITCH=1` trong `server/.env` rồi chạy lại lệnh trên: người đăng nhập bằng tài khoản quản trị chọn được nhân sự bất kỳ ở thanh trên cùng để dùng hệ thống với vai đó, không cần cấp tài khoản. Nhật ký ghi tên người được chọn, nên tắt khi dùng với dữ liệu thật.
 
-Máy khác trong mạng mở `http://<IP máy này>:3002`. Muốn chỉ máy này mở được, tạo tệp `.env` cạnh `compose.yaml`, ghi `WEB_BIND=127.0.0.1:3002`.
+Máy khác trong mạng mở `http://<IP máy này>:8083`. Muốn chỉ máy này mở được, tạo tệp `.env` cạnh `compose.yaml`, ghi `FRONTEND_BIND=127.0.0.1:8083`.
 
 Sao lưu định kỳ bằng `pg_dump` cơ sở dữ liệu `bvna_quality` (gồm cả tệp minh chứng).
 
-### Chạy thật, chung máy chủ với RMS
+### Cài một lệnh trên Ubuntu
 
-RMS đã dùng `8081` (web), `127.0.0.1:3001` (API) và `5432` (PostgreSQL), nên hệ thống này dùng `8082`. Mã nguồn đặt ở `/data/code/BVNA_Quality`, không chép `node_modules`, `backup` và `server/.env` của máy lập trình. Các lệnh dưới chạy trên máy chủ, mỗi bước làm một lần.
-
-1. Kiểm tra cổng 8082 còn trống (không in ra dòng nào):
+Chép mã nguồn lên máy (không chép `node_modules`, `backup`, `server/.env` của máy lập trình), rồi trong thư mục đó chạy:
 
 ```bash
-sudo ss -H -ltnp 'sport = :8082'
+sudo bash setup.sh
+```
+
+`setup.sh` cài Docker và PostgreSQL 18 nếu máy chưa có, tạo cơ sở dữ liệu và `server/.env` (mật khẩu sinh ngẫu nhiên), cho container kết nối PostgreSQL, dựng và khởi động. Đăng nhập bằng `admin`, mật khẩu là `ADMIN_PASSWORD` trong `server/.env`. Cập nhật mã xong chạy lại đúng lệnh này; dữ liệu và mật khẩu giữ nguyên. Máy đã có PostgreSQL thì dùng luôn bản đó, và hỏi trước nếu phải khởi động lại nó.
+
+Script không đặt lịch sao lưu, HTTPS và tường lửa cho cổng 8083. Máy chung với RMS vẫn phải làm bước 1 và bước 6–8 dưới đây; script thay cho bước 2–5.
+
+### Chạy thật, chung máy chủ với RMS
+
+Mã nguồn đặt ở `/data/code/BVNA_Quality`, không chép `node_modules`, `backup` và `server/.env` của máy lập trình. Các lệnh dưới chạy trên máy chủ, mỗi bước làm một lần.
+
+1. Kiểm tra cổng 8083 và 3002 còn trống (không in ra dòng nào):
+
+```bash
+sudo ss -H -ltnp 'sport = :8083 or sport = :3002'
 ```
 
 2. Tạo cơ sở dữ liệu (lệnh đầu hỏi mật khẩu mới):
@@ -62,32 +83,31 @@ sudo -u postgres psql -c "select line_number, error from pg_hba_file_rules where
 ```
 
 4. Chép `server/.env.example` thành `server/.env`, điền `PGPASSWORD`, `ADMIN_PASSWORD`, để trống `DEMO_SWITCH`, rồi `chmod 600 server/.env`.
-5. Đặt cổng và khởi động:
+5. Khởi động:
 
 ```bash
-echo 'WEB_BIND=8082' > .env
 docker compose up -d --build
-curl -fsS http://127.0.0.1:8082/api/health   # {"ok":true}
+curl -fsS http://127.0.0.1:8083/api/health   # {"ok":true}
 ```
 
-6. Mở 8082 cho proxy HTTPS `<IP proxy>` trong tường lửa cổng Docker của RMS. Xem dòng `ALLOW` trước: nếu `8081@` của RMS ghi IP khác thì dùng IP đó, vì proxy có thể gọi vào bằng địa chỉ khác địa chỉ trong DNS. Lệnh `sed` chỉ thêm, giữ nguyên cổng của RMS:
+6. Mở 8083 cho proxy HTTPS `<IP proxy>` trong tường lửa cổng Docker của RMS. Xem dòng `ALLOW` trước: nếu `8082@` của RMS ghi IP khác thì dùng IP đó, vì proxy có thể gọi vào bằng địa chỉ khác địa chỉ trong DNS. Lệnh `sed` chỉ thêm, giữ nguyên cổng của RMS:
 
 ```bash
 cat /etc/rms/docker-ports.conf
-sudo sed -i 's/^ALLOW="\(.*\)"$/ALLOW="\1 8082@<IP proxy>"/' /etc/rms/docker-ports.conf
-cat /etc/rms/docker-ports.conf   # phải còn 8081 của RMS
+sudo sed -i 's/^ALLOW="\(.*\)"$/ALLOW="\1 8083@<IP proxy>"/' /etc/rms/docker-ports.conf
+cat /etc/rms/docker-ports.conf   # phải còn đủ các cổng cũ, gồm 8082 của RMS
 sudo systemctl reload rms-firewall-ports
 ```
 
-Không có `/etc/rms/docker-ports.conf` nghĩa là máy chủ chưa bật tường lửa này: 8082 đang mở cho cả mạng, cần chặn bằng cách khác. Chạy lại `setup-server.sh` (bước `ports`) hoặc `firewall-ports.sh apply --allow` của RMS sẽ ghi đè danh sách, phải làm lại bước này.
+Không có `/etc/rms/docker-ports.conf` nghĩa là máy chủ chưa bật tường lửa này: 8083 đang mở cho cả mạng, cần chặn bằng cách khác. Chạy lại `setup-server.sh` (bước `ports`) hoặc `firewall-ports.sh apply --allow` của RMS sẽ ghi đè danh sách, phải làm lại bước này.
 
-7. Trên proxy HTTPS `<IP proxy>` (443), chuyển tên miền về `http://<IP máy chủ>:8082`: giữ nguyên `Host`, gửi `X-Forwarded-Proto: https` để cookie đăng nhập có cờ `Secure`, cho tải lên 300 MB.
+7. Trên proxy HTTPS `<IP proxy>` (443), chuyển tên miền về `http://<IP máy chủ>:8083`: giữ nguyên `Host`, gửi `X-Forwarded-Proto: https` để cookie đăng nhập có cờ `Secure`, cho tải lên 300 MB.
 8. Thêm `bvna_quality` vào lịch `pg_dump` hằng ngày: bản sao lưu của RMS chỉ gồm `rms_hospital`.
 
 ### Lập trình
 
 ```bash
-docker compose up -d --build   # API qua cổng 3002
+docker compose up -d --build   # API ở cổng 3002
 cd frontend; npm install; npm run dev   # giao diện ở http://localhost:5175, tự chuyển /api sang cổng 3002
 ```
 

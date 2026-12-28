@@ -4,26 +4,29 @@ services:
     build: ./frontend
     depends_on: [api]
     ports:
-      - "${WEB_BIND:-3002}:8080" # đổi cổng bằng WEB_BIND trong .env cạnh tệp này, xem README mục Chạy thật
+      - "${FRONTEND_BIND:-8083}:8080" # đổi bằng .env cạnh tệp này, tên biến như RMS
     restart: unless-stopped
     healthcheck:
       test: [CMD, wget, -qO/dev/null, http://127.0.0.1:8080/]
       interval: 30s
       timeout: 5s
       start_period: 10s
-  api: # không mở cổng ra ngoài, chỉ web gọi tới
+  api:
     build:
       context: .
       dockerfile: server/Dockerfile
     env_file: server/.env
     environment:
+      PORT: "3002" # khớp proxy trong frontend/nginx.conf
       PGHOST: host.docker.internal # PostgreSQL cài trực tiếp trên máy, không nằm trong Docker
+    ports:
+      - "${BACKEND_BIND:-127.0.0.1:3002}:3002" # chỉ máy này gọi được
     extra_hosts:
       - host.docker.internal:host-gateway
     init: true
     restart: unless-stopped
     healthcheck:
-      test: [CMD, wget, -qO-, http://127.0.0.1:3000/api/health]
+      test: [CMD, wget, -qO-, http://127.0.0.1:3002/api/health]
       interval: 30s
       timeout: 5s
       start_period: 10s

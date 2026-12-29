@@ -7,8 +7,8 @@ const ROUND_KEY = 'bvna-tccs-round'
 const POLL_MS = 15_000
 const RETRY_MS = 5_000
 
-// phase: loading | login | ready | failed; expired: phiên hết hạn khi đang làm việc
-let snap = { phase: 'loading', state: null, expired: false, offline: false, error: '' }
+// phase: loading | login | ready | failed; expired: phiên hết hạn khi đang làm việc; mustChange: đang dùng mật khẩu tạm
+let snap = { phase: 'loading', state: null, expired: false, mustChange: false, offline: false, error: '' }
 let versions = {}
 let etag = ''
 let queue = [] // { op, fn, log, link, base, changes, tries }; base: trạng thái ngay trước thao tác
@@ -35,7 +35,7 @@ export async function call(method, path, body, headers = {}) {
   })
   if (res.ok || res.status === 304) return res
   const info = await res.json().catch(() => ({}))
-  throw Object.assign(new Error(info.error || `Máy chủ báo lỗi ${res.status}`), { status: res.status })
+  throw Object.assign(new Error(info.error || `Máy chủ báo lỗi ${res.status}`), { status: res.status, mustChange: info.mustChange })
 }
 
 // Mọi việc đọc, ghi chạy nối tiếp nhau
@@ -85,7 +85,8 @@ async function load() {
 // Lỗi khi đọc, ghi: 401 thì đăng nhập lại, mất mạng thì thử lại sau; trả về true nếu đã xử lý
 let retry
 function handled(e) {
-  if (e.status === 401) set(snap.state ? { expired: true } : { phase: 'login' })
+  if (e.mustChange) set({ mustChange: true })
+  else if (e.status === 401) set(snap.state ? { expired: true } : { phase: 'login' })
   else if (!e.status || e.status >= 500 || e.status === 429) {
     set(snap.state ? { offline: true } : { phase: 'failed' })
     clearTimeout(retry)
@@ -100,7 +101,7 @@ async function send(o) {
     const res = await call('POST', '/changes', { op: o.op, log: o.log, link: o.link, changes: o.changes.map((c) => ({ ...c, version: versions[recordKey(c)] ?? 0 })) })
     saved = await res.json()
   } catch (e) {
-    if (e.status === 401 || !e.status || e.status >= 500 || e.status === 429) throw e
+    if (e.status === 401 || e.mustChange || !e.status || e.status >= 500 || e.status === 429) throw e
     if (e.status !== 409 || ++o.tries >= 5) {
       queue.shift()
       set({ error: `Chưa lưu "${o.log}": ${e.message}` })
@@ -175,6 +176,11 @@ export async function login(username, password) {
   set({ expired: false })
   await sync()
 }
+export async function changeTempPassword(current, password) {
+  await call('POST', '/password', { current, password })
+  set({ mustChange: false, ...(!snap.state && { phase: 'loading' }) })
+  await sync()
+}
 export async function logout() {
   await sync()
   await call('POST', '/logout')
@@ -182,7 +188,7 @@ export async function logout() {
 }
 
 window.addEventListener('beforeunload', (e) => queue.length && e.preventDefault())
-const poll = () => !document.hidden && snap.phase === 'ready' && !snap.expired && sync()
+const poll = () => !document.hidden && snap.phase === 'ready' && !snap.expired && !snap.mustChange && sync()
 setInterval(poll, POLL_MS)
 document.addEventListener('visibilitychange', poll)
 sync()

@@ -75,7 +75,7 @@ export function viewOf(state, u) {
   const reminders = new Set(remindersOf(state).filter((r) => r.unit === u.unitId || r.person === u.id).map((r) => r.key))
   return {
     ...state,
-    people: canManageOrg(u) ? state.people : state.people.map(({ phone, email, ...p }) => (p.unitId === u.unitId ? { ...p, phone, email } : p)),
+    people: canManageOrg(u) ? state.people : state.people.map(({ phone, email, code, login, ...p }) => (p.unitId === u.unitId ? { ...p, phone, email, code, login } : p)),
     assessments,
     work,
     tasks,

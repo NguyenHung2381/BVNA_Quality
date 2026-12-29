@@ -18,6 +18,9 @@ create table if not exists accounts (
   password_hash text not null
 );
 
+-- đang dùng mật khẩu tạm, phải đổi mới dùng được hệ thống
+alter table accounts add column if not exists must_change boolean not null default false;
+
 create table if not exists sessions (
   token_hash text primary key,
   person_id  text not null references accounts on delete cascade,

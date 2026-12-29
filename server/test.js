@@ -7,6 +7,7 @@ const SCHEMA = 'bvna_test'
 process.env.PGOPTIONS = `-c search_path=${SCHEMA}`
 const { app, seed } = await import('./app.js')
 const { migrate, pool } = await import('./db.js')
+const { importPeople } = await import('./import-people.js')
 const { Conflict, diff, guard, merge } = await import('../frontend/src/lib/records.js')
 const { STANDARDS, DEFAULT_ASSIGN, phaseOf } = await import('../frontend/src/data/catalog.js')
 const { applyDossier, dossierActions, lastIssues, missingOf, returnWork, roundBlock, spreadReviews } = await import('../frontend/src/lib/dossier.js')
@@ -17,13 +18,15 @@ const { metricOk, latestMetrics, nextPeriod } = await import('../frontend/src/li
 const { milestoneStats, missingDocs } = await import('../frontend/src/lib/roadmap.js')
 const { initialState } = await import('../frontend/src/lib/initial.js')
 const { canOpen, visibleCodes, visibleCrits } = await import('../frontend/src/lib/view.js')
-const { addWorkdays, allCrits, critOf, critsOf, hospitalStats, passBlock, passOf, settle, shiftDay, standardStats, targetTotals, toMonth } = await import('../frontend/src/lib/rules.js')
+const { addWorkdays, allCrits, critOf, critsOf, daysLeft, fmtDate, hospitalStats, passBlock, passOf, settle, shiftDay, standardStats, targetTotals, todayISO, toMonth } = await import('../frontend/src/lib/rules.js')
 const { applyCrits, applyImport, critSheet, frozenRounds, planImport, writeCrit } = await import('../frontend/src/lib/criteria.js')
+const { BAD_LINK, reportBlock } = await import('../frontend/src/lib/report.js')
 const { readXlsx, writeXlsx, zip } = await import('../frontend/src/lib/xlsx.js')
 const { checkRows, checkStats } = await import('../frontend/src/lib/unitCheck.js')
-const { allWork, alertsFor, assignBlock, escalations, gradesWork, leadStats, workDue } = await import('../frontend/src/lib/work.js')
+const { allWork, alertsFor, assignBlock, escalations, fixDue, gradesWork, leadStats, workDue } = await import('../frontend/src/lib/work.js')
 const { groupItems, myWork } = await import('../frontend/src/lib/mywork.js')
 const { cancelSupportTask, finishSupport } = await import('../frontend/src/lib/taskflow.js')
+const { usernameFor } = await import('../frontend/src/lib/username.js')
 const { withoutTask } = await import('../frontend/src/lib/dossier.js')
 
 const PASS = 'mat-khau-thu'
@@ -42,7 +45,11 @@ async function client(username, password = PASS) {
     const text = await res.text()
     return { status: res.status, headers: res.headers, text, body: res.headers.get('content-type')?.includes('json') && text ? JSON.parse(text) : null }
   }
-  if (username) assert.equal((await call('POST', '/api/login', { username, password })).status, 200)
+  if (!username) return call
+  if ((await call('POST', '/api/login', { username, password })).status === 200) return call
+  // tài khoản vừa cấp: vào bằng mật khẩu tạm rồi đổi
+  assert.equal((await call('POST', '/api/login', { username, password: username })).status, 200)
+  assert.equal((await call('POST', '/api/password', { current: username, password })).status, 204)
   return call
 }
 const change = (call, ...changes) => call('POST', '/api/changes', { changes })
@@ -68,7 +75,7 @@ before(async () => {
 
   admin = await client('admin')
   assert.equal((await change(admin, add('people', 'nv1', { id: 'nv1', name: 'Nhân viên', unitId: 'HCQT', role: 'member' }))).status, 200)
-  for (const [id, username] of [['head-HCQT', 'hcqt'], ['head-KHTH', 'khth'], ['nv1', 'nv1']]) assert.equal((await admin('PUT', `/api/accounts/${id}`, { username, password: PASS })).status, 204)
+  for (const [id, username] of [['head-HCQT', 'hcqt'], ['head-KHTH', 'khth'], ['nv1', 'nv1']]) assert.equal((await admin('PUT', `/api/accounts/${id}`, { username })).status, 204)
   hcqt = await client('hcqt') // HCQT chủ trì tiêu chuẩn 1.1.1
   khth = await client('khth')
   nv = await client('nv1')
@@ -325,6 +332,29 @@ test('ô chọn ngày: qua tháng, qua năm, tháng ngắn hơn thì lấy ngày
   assert.deepEqual([toMonth('2027-01-31', 2027, 1), toMonth('2027-12-21', 2027, 12), toMonth('2027-01-15', 2027, -1)], ['2027-02-28', '2028-01-21', '2026-12-15'])
 })
 
+test('hôm nay tính theo giờ Việt Nam, kể cả từ 0 đến 7 giờ sáng', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-28T23:30:00Z') }) // 06:30 ngày 29/12 ở Việt Nam
+  assert.deepEqual([todayISO(), daysLeft('2026-12-28'), daysLeft('2026-12-29')], ['2026-12-29', -1, 0])
+  assert.deepEqual([fmtDate(new Date().toISOString()), fmtDate('2026-12-28')], ['29/12/2026', '28/12/2026'])
+  assert.equal(addWorkdays('2026-12-22T23:30:00.000Z', 3), '2026-12-28')
+})
+
+test('việc khắc phục luôn có hạn chưa qua; việc không có hạn thì không báo sắp đến hạn', () => {
+  const s = initialState()
+  const at = (due, plan) => fixDue({ ...s, assessments: { [s.activeRoundId]: { '1.1.1#1': { due } } }, work: { '1.1.1#1': { due: plan } } }, '1.1.1', 1)
+  const next = shiftDay(todayISO(), 30)
+  assert.deepEqual([at('2999-01-02', '2999-01-01'), at('2020-01-01', '2999-01-01'), at(undefined, '2020-01-01'), at('', '2020-01-01')], ['2999-01-02', '2999-01-01', next, next])
+  const me = { id: 'x', role: 'member', unitId: 'HCQT' }
+  const alerts = (due) => alertsFor({ ...s, people: [...s.people, me], tasks: [{ id: 't', title: 'Việc', assigneeId: 'x', status: 'todo', due }] }, me).filter((a) => a.text.includes('Việc')).length
+  assert.deepEqual([alerts(''), alerts(todayISO())], [0, 1])
+})
+
+test('nộp kết quả: đường dẫn sai thì phải sửa hoặc gỡ', () => {
+  const link = (url) => reportBlock({ result: 'Xong', proofs: [{ type: 'link', url }] })
+  assert.deepEqual([link('javascript:alert(1)'), link('drive.google.com/x'), link('')], [BAD_LINK, null, null])
+  assert.match(reportBlock({ result: '', proofs: [] }), /Nhập kết quả/)
+})
+
 test('hạn nhận phân công: 3 ngày làm việc từ lúc gửi, quá hạn thì báo Phòng QLCL', () => {
   assert.equal(addWorkdays('2026-12-23', 3), '2026-12-28') // thứ Tư, bỏ thứ Bảy và Chủ nhật
   const s = initialState()
@@ -499,7 +529,7 @@ test('nhân sự: trưởng khoa không tự nâng quyền, quản trị không 
   assert.equal(await edit(nv, 'nv1', { role: 'manager' }), 403)
   assert.equal(await edit(admin, 'head-QLCL', null), 400)
   assert.equal(await edit(hcqt, 'nv1', { role: 'teamlead' }), 200)
-  assert.equal((await hcqt('PUT', '/api/accounts/nv1', { username: 'x12', password: PASS })).status, 403)
+  assert.equal((await hcqt('PUT', '/api/accounts/nv1', { username: 'x12' })).status, 403)
 })
 
 test('tệp minh chứng', async () => {
@@ -679,7 +709,7 @@ test('chỉ số: mục tiêu hai chiều, lần đo mới nhất', () => {
 })
 
 test('hồ sơ, kỳ đánh giá, xác nhận hiệu quả: không ai tự duyệt việc của mình', async () => {
-  for (const [id, username] of [['u-gd', 'giamdoc'], ['u-hoa', 'phogd']]) assert.equal((await admin('PUT', `/api/accounts/${id}`, { username, password: PASS })).status, 204)
+  for (const [id, username] of [['u-gd', 'giamdoc'], ['u-hoa', 'phogd']]) assert.equal((await admin('PUT', `/api/accounts/${id}`, { username })).status, 204)
   const [boss, deputy] = [await client('giamdoc'), await client('phogd')]
   const std = STANDARDS.filter((s) => DEFAULT_ASSIGN[s.code].lead === 'HCQT' && s.code !== '1.1.1').sort((a, b) => a.criteria.length - b.criteria.length)[0]
   const { code } = std
@@ -1114,10 +1144,10 @@ test('nhắc việc: người nhận ghi kết quả xử lý, việc xong thì 
 
 test('quản trị hệ thống: quản lý nhân sự, tài khoản, không chấm điểm', async () => {
   assert.equal((await change(admin, add('people', 'qt', { id: 'qt', name: 'Quản trị', unitId: 'CNTT', role: 'sysadmin' }))).status, 200)
-  assert.equal((await admin('PUT', '/api/accounts/qt', { username: 'quantri', password: PASS })).status, 204)
+  assert.equal((await admin('PUT', '/api/accounts/qt', { username: 'quantri' })).status, 204)
   const qt = await client('quantri')
   assert.equal((await change(qt, add('people', 'nv2', { id: 'nv2', name: 'Người mới', unitId: 'KHTH', role: 'member' }))).status, 200)
-  assert.equal((await qt('PUT', '/api/accounts/nv2', { username: 'nv2', password: PASS })).status, 204)
+  assert.equal((await qt('PUT', '/api/accounts/nv2', { username: 'nv2' })).status, 204)
   assert.equal((await change(qt, { ...add('people', 'qt', { id: 'qt', name: 'Quản trị', unitId: 'CNTT', role: 'admin' }), version: 1 })).status, 403)
   const own = STANDARDS.find((s) => assignmentOf({ overrides: {} }, s.code).lead === 'CNTT').code // tiêu chuẩn do chính đơn vị của họ chủ trì
   assert.equal((await change(qt, add('assessments', `r-nen/${own}#1`, { result: 'khongdat' }))).status, 403)
@@ -1259,8 +1289,8 @@ test('quyền riêng từng người: cấp thêm, thu bớt, không tự nâng 
 
   // quản lý tài khoản được cấp riêng: không đụng tới người có quyền cao, không cấp quyền
   assert.equal(await edit(admin, 'nv1', { perms: { org: true } }), 200)
-  assert.equal((await nv('PUT', '/api/accounts/head-QLCL', { username: 'admin', password: PASS })).status, 403)
-  assert.equal((await nv('PUT', '/api/accounts/nvk', { username: 'nvk', password: PASS })).status, 204)
+  assert.equal((await nv('PUT', '/api/accounts/head-QLCL', { username: 'admin' })).status, 403)
+  assert.equal((await nv('PUT', '/api/accounts/nvk', { username: 'nvk' })).status, 204)
   assert.equal(await edit(nv, 'nvk', { role: 'admin' }), 403)
   assert.equal(await edit(nv, 'nv1', { role: 'leader' }), 403)
   assert.equal(await edit(nv, 'nvk', { perms: { review: true } }), 403)
@@ -1268,7 +1298,7 @@ test('quyền riêng từng người: cấp thêm, thu bớt, không tự nâng 
 
   // thu bớt quyền của Phòng QLCL
   assert.equal((await change(admin, add('people', 'ql2', { id: 'ql2', name: 'QLCL 2', unitId: 'QLCL', role: 'admin', perms: { review: false, assign: false, org: false } }))).status, 200)
-  assert.equal((await admin('PUT', '/api/accounts/ql2', { username: 'ql2', password: PASS })).status, 204)
+  assert.equal((await admin('PUT', '/api/accounts/ql2', { username: 'ql2' })).status, 204)
   const ql2 = await client('ql2')
   assert.equal(await act(ql2, 'ql2', code2, 'start'), 403)
   assert.equal((await change(ql2, add('overrides', code2, { lead: 'HCQT' }))).status, 403)
@@ -1286,9 +1316,65 @@ test('cấp tài khoản hàng loạt cho trưởng đơn vị', async () => {
   assert.equal(new Set(list.map((a) => a.username)).size, list.length)
   const one = list.find((a) => a.personId === 'head-CNTT')
   assert.equal(one.username, 'truong.cntt')
-  assert.equal((await (await client(one.username, one.password))('GET', '/api/me')).body.id, 'head-CNTT')
-  assert.deepEqual((await admin('POST', '/api/accounts/heads')).body, []) // chạy lại không đổi mật khẩu đã phát
+  assert.equal((await (await client(one.username))('GET', '/api/me')).body.id, 'head-CNTT')
+  assert.deepEqual((await admin('POST', '/api/accounts/heads')).body, []) // chạy lại không đặt lại tài khoản đã cấp
   assert.equal((await hcqt('GET', '/api/me')).status, 200)
+})
+
+test('tên đăng nhập là tên + chữ đầu họ đệm, trùng thì thêm số', () => {
+  assert.equal(usernameFor('Nguyễn Văn An', []), 'annv')
+  assert.equal(usernameFor(' Đỗ  Thị Đào ', ['daodt', 'daodt2']), 'daodt3')
+  assert.equal(usernameFor('An', []), 'an0')
+})
+
+test('mật khẩu tạm là tên đăng nhập, phải đổi mới dùng được', async () => {
+  assert.equal((await change(admin, add('people', 'tam', { id: 'tam', name: 'Lê Văn Tạm', unitId: 'HCQT', role: 'member' }))).status, 200)
+  const enter = async (password) => {
+    const call = await client()
+    return { call, status: (await call('POST', '/api/login', { username: 'tamlv', password })).status }
+  }
+  assert.equal((await admin('PUT', '/api/accounts/tam', { username: 'TamLV' })).status, 204)
+  const { call, status } = await enter('tamlv')
+  assert.equal(status, 200)
+  for (const [m, p] of [['GET', '/api/state'], ['POST', '/api/changes'], ['GET', '/api/files/x'], ['POST', '/api/files']]) {
+    const r = await call(m, p)
+    assert.deepEqual([r.status, r.body.mustChange], [403, true], p)
+  }
+  assert.equal((await call('POST', '/api/password', { current: 'tamlv', password: 'ngan' })).status, 400)
+  assert.equal((await call('POST', '/api/password', { current: 'tamlv', password: 'mat-khau-rieng' })).status, 204)
+  assert.equal((await call('GET', '/api/state')).status, 200)
+  assert.equal((await enter('tamlv')).status, 401)
+
+  // quản trị đặt lại: phiên cũ mất, lại phải đổi; tên dài từ 8 ký tự cũng không giữ được làm mật khẩu
+  assert.equal((await admin('PUT', '/api/accounts/tam', { username: 'tamlevan' })).status, 204)
+  assert.equal((await call('GET', '/api/state')).status, 401)
+  assert.equal((await call('POST', '/api/login', { username: 'tamlevan', password: 'tamlevan' })).status, 200)
+  assert.equal((await call('POST', '/api/password', { current: 'tamlevan', password: 'TamLeVan' })).status, 400)
+  assert.equal((await call('GET', '/api/state')).status, 403)
+  assert.equal((await admin('PUT', '/api/accounts/head-QLCL', { username: 'admin' })).status, 400) // không tự đưa mình về mật khẩu tạm
+})
+
+test('nhập danh sách người dùng từ Excel: chưa có tài khoản, chạy lại không ghi đè', async () => {
+  const header = ['STT', 'Mã nhân viên', 'Họ và tên', 'Tên đăng nhập', 'Email', 'Khoa/Phòng', 'Vai trò']
+  const sheet = async (...rows) => readXlsx(await writeXlsx({ sheet: 'x', top: ['DANH SÁCH'], header, rows, widths: header.map(() => 10) }))
+  const rows = await sheet(['1', '7', 'Lê Văn A', 'LVA_0007', '', 'Khoa X-Quang', 'Thành viên'], ['2', '', 'Tài khoản B', 'khoab', '', 'Khoa Ngoại Tổng Hợp 2', 'Admin'], ['3', '8', 'Lê Thị C', 'LTC_0008', '', '', 'Thành viên'])
+  await assert.rejects(importPeople(await sheet(['1', '7', 'Lê Văn A', 'LVA_0007', '', 'Khoa X-Quang', ''], ['2', '', 'D', 'd01', '', 'Khoa Lạ', ''])), /Khoa Lạ/)
+  assert.deepEqual(await importPeople(rows), { added: 3, skipped: 0, units: ['Khoa Ngoại tổng hợp 2'] })
+
+  const find = async (id, call = admin) => (await call('GET', '/api/state')).body.state.people.find((p) => p.id === id)
+  const a = await find('nv-lva_0007')
+  assert.deepEqual([a.name, a.code, a.login, a.unitId, a.role], ['Lê Văn A', '7', 'lva_0007', 'XQ', 'member'])
+  const b = await find('nv-khoab')
+  assert.deepEqual([b.unitId, b.role, b.title], ['NGOAITH2', 'member', 'Admin']) // vai trò cũ không thành quyền
+  assert.equal((await find('nv-lva_0007', khth)).login, undefined)
+  assert.ok(!(await admin('GET', '/api/accounts')).body.some((x) => x.personId.startsWith('nv-')))
+  assert.equal((await admin('PUT', '/api/accounts/nv-ltc_0008', { username: 'ltc_0008' })).status, 400) // chưa xếp đơn vị
+
+  assert.equal((await admin('PUT', '/api/accounts/nv-lva_0007', { username: a.login })).status, 204)
+  assert.equal((await change(admin, { ...add('people', a.id, { ...a, role: 'manager' }), version: 1 })).status, 200)
+  assert.equal((await (await client('lva_0007'))('GET', '/api/me')).body.role, 'manager')
+  assert.deepEqual(await importPeople(rows), { added: 0, skipped: 3, units: [] })
+  assert.equal((await find(a.id)).role, 'manager')
 })
 
 test('xóa kỳ đã có hồ sơ; gửi hồ sơ không cần giao việc khắc phục trước', async () => {
@@ -1300,6 +1386,10 @@ test('xóa kỳ đã có hồ sơ; gửi hồ sơ không cần giao việc khắ
   const s = { ...state, activeRoundId: 'rx', rounds: [...state.rounds, { id: 'rx', status: 'open' }], assessments, tasks: [] }
   const full = { ...s, work: {} }
   assert.deepEqual(missingOf(full, code), [])
+  // Đạt mà chỉ có minh chứng đầu mối nộp thì vẫn là có căn cứ
+  const bare = { ...full, assessments: { rx: { ...assessments.rx, [`${code}#2`]: { ...ok, evidence: '' } } } }
+  const proof = { [`${code}#2`]: { status: 'approved', report: { proofs: [{ id: 'p', type: 'file', name: 'a.pdf' }] } } }
+  assert.deepEqual([missingOf(bare, code).map((x) => x.no), missingOf({ ...bare, work: proof }, code)], [[2], []])
   // việc trong khoa chưa khép lại (chờ duyệt, đang bổ sung) thì chưa gửi được
   for (const [status, n] of [['approved', 0], ['verified', 0], ['doing', 0], ['review', 1], ['returned', 1]]) assert.equal(missingOf({ ...full, work: { [`${code}#2`]: { status } } }, code).length, n, status)
 

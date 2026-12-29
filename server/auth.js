@@ -64,20 +64,27 @@ export async function logout(req, res) {
 // Vai trò, đơn vị đọc lại mỗi yêu cầu nên đổi quyền có hiệu lực ngay.
 export async function requireUser(req, res, next) {
   const { rows } = await pool.query(
-    `select p.data from sessions s join records p on p.collection = 'people' and p.id = s.person_id
+    `select p.data, a.must_change from sessions s join accounts a using (person_id) join records p on p.collection = 'people' and p.id = s.person_id
      where s.token_hash = $1 and s.expires_at > now()`,
     [tokenHash(readToken(req) || '')],
   )
   if (!rows[0]) throw new HttpError(401, 'Chưa đăng nhập')
   req.user = rows[0].data
+  req.mustChange = rows[0].must_change
+  next()
+}
+// Mật khẩu tạm đoán được từ họ tên nên chưa đổi thì chưa đọc, ghi được gì
+export function requireOwnPassword(req, res, next) {
+  if (req.mustChange) throw new HttpError(403, 'Hãy đổi mật khẩu tạm trước khi sử dụng', { mustChange: true })
   next()
 }
 
 export async function changePassword(req, res) {
-  const { rows } = await pool.query('select password_hash from accounts where person_id = $1', [req.user.id])
+  const { rows } = await pool.query('select username, password_hash from accounts where person_id = $1', [req.user.id])
   if (!(await verify(String(req.body?.current ?? '').slice(0, 200), rows[0]?.password_hash || DUMMY))) throw new HttpError(403, 'Mật khẩu hiện tại không đúng')
-  const hash = await hashPassword(validPassword(req.body?.password))
-  await pool.query('update accounts set password_hash = $1 where person_id = $2', [hash, req.user.id])
+  const password = validPassword(req.body?.password)
+  if (normUsername(password) === rows[0].username) throw new HttpError(400, 'Mật khẩu mới không được trùng tên đăng nhập')
+  await pool.query('update accounts set password_hash = $1, must_change = false where person_id = $2', [await hashPassword(password), req.user.id])
   await pool.query('delete from sessions where person_id = $1 and token_hash <> $2', [req.user.id, tokenHash(readToken(req))])
   res.status(204).end()
 }

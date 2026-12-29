@@ -30,3 +30,6 @@ backup/
 *.sql
 !server/schema.sql
 *.dump
+
+# Danh sách người dùng
+*.xlsx

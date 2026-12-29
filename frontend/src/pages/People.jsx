@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { KeyRound, KeySquare, Plus, Pencil, Trash2, UserCog } from 'lucide-react'
-import { useStore, useMe, ROLES, PERMS, can, canGrant, canManageOrg, canManagePerson, canViewAll, roleHas, personName, saveBlock } from '../store'
+import { useStore, useMe, ROLES, PERMS, canManageOrg, canManagePerson, personName, saveBlock } from '../store'
 import { fold } from '../data/catalog'
 import { networkOf } from '../lib/resp'
 import { call } from '../lib/sync'
-import { AccountModal, HeadAccountsModal } from '../components/Account'
+import { usernameFor } from '../lib/username'
+import { AccountModal, HeadAccountsModal, RoleFields } from '../components/Account'
 import DataTable from '../components/DataTable'
 import { ask, say, Modal, Field, Avatar, SearchBox, Options, ModalFoot, PageHead, Select, need } from '../components/ui'
 
@@ -27,9 +28,9 @@ export default function People() {
     if (admin) loadAccounts()
   }, [admin])
 
-  const noAccount = admin && usernames ? state.people.filter((p) => p.role === 'manager' && !usernames[p.id] && canManagePerson(me, p)).length : 0
+  const noAccount = admin && usernames ? state.people.filter((p) => p.role === 'manager' && p.unitId && !usernames[p.id] && canManagePerson(me, p)).length : 0
   const issueHeads = async () => {
-    if (!(await ask('Cấp tài khoản', `Tạo tên đăng nhập và mật khẩu ngẫu nhiên cho ${noAccount} trưởng đơn vị chưa có tài khoản?`))) return
+    if (!(await ask('Cấp tài khoản', `Tạo tên đăng nhập và mật khẩu tạm cho ${noAccount} trưởng đơn vị chưa có tài khoản?`))) return
     setBusy(true)
     try {
       const list = await (await call('POST', '/accounts/heads')).json()
@@ -43,11 +44,11 @@ export default function People() {
 
   const rows = useMemo(() => {
     const qq = fold(q.trim())
-    return state.units
+    return [...state.units, { id: '', name: 'Chưa xếp đơn vị' }]
       .filter((u) => admin || u.id === me.unitId)
       .flatMap((u) => {
         const network = networkOf(state, u.id)
-        return state.people.filter((p) => p.unitId === u.id && (!qq || fold(`${p.name} ${u.name}`).includes(qq))).map((p) => ({ p, u, network }))
+        return state.people.filter((p) => p.unitId === u.id && (!qq || fold(`${p.name} ${u.name} ${p.code || ''} ${p.login || ''}`).includes(qq))).map((p) => ({ p, u, network }))
       })
   }, [state, q, admin, me.unitId])
 
@@ -92,7 +93,7 @@ export default function People() {
       </div>
 
       <div className="filters card">
-        <SearchBox value={q} onChange={setQ} placeholder="Tìm đơn vị hoặc người…" />
+        <SearchBox value={q} onChange={setQ} placeholder="Tìm đơn vị, họ tên, mã nhân viên…" />
       </div>
 
       <DataTable
@@ -109,7 +110,7 @@ export default function People() {
               <span className="row-gap">
                 <Avatar name={p.name} size={26} />
                 <span>
-                  {p.name} {p.placeholder && <span className="badge b-chua">tên mặc định</span>}
+                  {p.name} {p.code && <span className="muted small">{p.code}</span>} {p.placeholder && <span className="badge b-chua">tên mặc định</span>}
                   {network.includes(p) && <span className="badge s-done">{network[0] === p ? 'Đầu mối QLCL' : 'Mạng lưới QLCL'}</span>}
                   {p.perms && (
                     <span className="badge s-review" title={Object.entries(p.perms).map(([k, on]) => `${on ? 'Thêm' : 'Bỏ'}: ${PERMS[k].label}`).join('\n')}>
@@ -124,15 +125,28 @@ export default function People() {
           { head: 'Chức danh', cell: ({ p }) => p.title },
           { head: 'Vai trò', cell: ({ p }) => ROLES[p.role].label },
           { head: 'Thuộc tổ của', cell: ({ p }) => (p.leadId ? personName(state, p.leadId) : <span className="muted">—</span>) },
-          admin && { head: 'Tên đăng nhập', className: 'nowrap', cell: ({ p }) => usernames && (usernames[p.id] || <span className="muted">Chưa có tài khoản</span>) },
+          admin && {
+            head: 'Tên đăng nhập',
+            className: 'nowrap',
+            cell: ({ p }) =>
+              usernames &&
+              (usernames[p.id] ||
+                (canManagePerson(me, p) ? (
+                  <button className="btn sm" onClick={() => setAccount(p)} aria-label={`Cấp tài khoản cho ${p.name}`}>
+                    <KeyRound size={14} /> Cấp tài khoản
+                  </button>
+                ) : (
+                  <span className="muted">Chưa có tài khoản</span>
+                ))),
+          },
           {
             label: 'Thao tác',
             className: 'nowrap num',
             cell: ({ p }) =>
               (canManagePerson(me, p) || (me.role === 'manager' && me.unitId === p.unitId)) && (
                 <>
-                  {canManagePerson(me, p) && (
-                    <button className="icon-btn subtle" onClick={() => setAccount(p)} title="Tài khoản đăng nhập" aria-label={`Tài khoản của ${p.name}`}>
+                  {canManagePerson(me, p) && p.id !== me.id && usernames?.[p.id] && (
+                    <button className="icon-btn subtle" onClick={() => setAccount(p)} title="Đặt lại tài khoản" aria-label={`Tài khoản của ${p.name}`}>
                       <KeyRound size={14} />
                     </button>
                   )}
@@ -149,7 +163,7 @@ export default function People() {
           },
         ]}
       />
-      {account && <AccountModal person={account} username={usernames?.[account.id]} onClose={() => setAccount(null)} onSaved={loadAccounts} />}
+      {account && <AccountModal person={account} username={usernames[account.id]} suggested={usernameFor(account.name, Object.values(usernames))} onClose={() => setAccount(null)} onSaved={loadAccounts} />}
       {issued && <HeadAccountsModal list={issued} onClose={() => setIssued(null)} />}
       {edit && <PersonModal p={edit} onClose={() => setEdit(null)} />}
     </div>
@@ -160,14 +174,6 @@ export function PersonModal({ p: init, onClose }) {
   const { state, api } = useStore()
   const me = useMe()
   const [p, setP] = useState(init)
-  const roles = canGrant(me) ? Object.keys(ROLES) : canManageOrg(me) ? ['manager', 'teamlead', 'member'] : ['teamlead', 'member']
-  // chỉ ghi phần khác với vai trò
-  const setPerm = (k, on) => {
-    const { [k]: _, ...rest } = p.perms || {}
-    const perms = on === roleHas(p.role, k) ? rest : { ...rest, [k]: on }
-    setP({ ...p, perms: Object.keys(perms).length ? perms : undefined })
-  }
-  const leads = state.people.filter((x) => x.role === 'teamlead' && x.unitId === p.unitId && x.id !== p.id)
   return (
     <Modal
       title={init.id ? 'Sửa nhân sự' : 'Thêm nhân sự'}
@@ -196,39 +202,11 @@ export function PersonModal({ p: init, onClose }) {
         </Field>
         <Field label="Đơn vị">
           <Select value={p.unitId} disabled={!canManageOrg(me)} onChange={(e) => setP({ ...p, unitId: e.target.value })}>
+            {!p.unitId && <option value="">— Chưa xếp đơn vị —</option>}
             <Options items={state.units} />
           </Select>
         </Field>
-        <Field label="Vai trò" full>
-          <Select value={p.role} onChange={(e) => setP({ ...p, role: e.target.value })} disabled={!!init.id && !roles.includes(init.role)}>
-            <Options items={(init.id && !roles.includes(init.role) ? [init.role, ...roles] : roles).map((k) => [k, `${ROLES[k].label} – ${ROLES[k].desc}`])} />
-          </Select>
-        </Field>
-        {p.role === 'member' && (
-          <Field label="Thuộc tổ" hint={leads.length ? 'Tổ trưởng chia được việc cho nhân viên trong tổ và nhân viên chưa xếp tổ' : 'Đơn vị chưa có ai giữ vai trò Tổ trưởng'} full>
-            <Select value={leads.some((x) => x.id === p.leadId) ? p.leadId : ''} disabled={!leads.length} onChange={(e) => setP({ ...p, leadId: e.target.value || undefined })}>
-              <option value="">— Chưa xếp tổ —</option>
-              <Options items={leads.map((x) => [x.id, `Tổ của ${x.name}`])} />
-            </Select>
-          </Field>
-        )}
-        {canGrant(me) && p.id !== me.id && (
-          <div className="field full" role="group" aria-label="Quyền">
-            <span className="field-label">Quyền</span>
-            {Object.entries(PERMS).map(([k, { label }]) => {
-              const implied = k === 'viewAll' && canViewAll({ ...p, perms: { ...p.perms, viewAll: false } })
-              return (
-                <label key={k} className="crit-opt">
-                  <input type="checkbox" checked={implied || can(p, k)} disabled={implied} onChange={(e) => setPerm(k, e.target.checked)} />
-                  <span>
-                    {label} {!implied && can(p, k) !== roleHas(p.role, k) && <span className="badge s-review">khác vai trò</span>}
-                  </span>
-                </label>
-              )
-            })}
-            <span className="field-hint">Đánh dấu sẵn theo vai trò, bật hoặc tắt riêng cho người này. Phân công và thẩm định kèm quyền xem toàn viện.</span>
-          </div>
-        )}
+        <RoleFields p={p} setP={setP} init={init} />
         <Field label="Điện thoại">
           <input value={p.phone || ''} onChange={(e) => setP({ ...p, phone: e.target.value })} />
         </Field>

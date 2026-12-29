@@ -36,7 +36,15 @@ docker compose up -d --build
 
 Chỉ cập nhật một bên: thêm `web` hoặc `api` vào cuối lệnh.
 
-Mở http://localhost:8083, đăng nhập bằng `admin`. Lần chạy đầu tự tạo bảng, nạp đơn vị và nhân sự mặc định. Cấp tài khoản cho người khác ở **Tài khoản**, biểu tượng chìa khóa. Nút **Cấp tài khoản trưởng đơn vị** cấp một lần cho mọi trưởng đơn vị chưa có tài khoản; mật khẩu chỉ hiện lúc đó, tải về Excel để phát.
+Mở http://localhost:8083, đăng nhập bằng `admin`. Lần chạy đầu tự tạo bảng, nạp đơn vị và nhân sự mặc định. Cấp tài khoản cho người khác ở **Tài khoản**, nút **Cấp tài khoản** cạnh từng người: chọn vai trò, quyền. Nút **Cấp tài khoản trưởng đơn vị** cấp một lần cho mọi trưởng đơn vị chưa có tài khoản, tải được danh sách Excel để phát.
+
+Tên đăng nhập gợi ý là tên + chữ cái đầu của họ, đệm (Nguyễn Văn An → `annv`), trùng thì thêm số: `annv2`. Mật khẩu tạm là chính tên đăng nhập; lần đăng nhập đầu, và sau khi quản trị đặt lại, phải đổi mới dùng được. Ai biết quy tắc cũng đoán được mật khẩu tạm, nên chỉ cấp khi người đó sắp đăng nhập.
+
+Nhập danh sách người dùng từ tệp Excel có các cột Mã nhân viên, Họ và tên, Tên đăng nhập, Email, Khoa/Phòng, Vai trò. Mọi người vào là Thành viên, chưa có tài khoản; chạy lại thì bỏ qua người đã nhập. Tên khoa khác danh mục khai ở `ALIAS` trong `server/import-people.js`. Sao lưu cơ sở dữ liệu trước khi chạy:
+
+```bash
+docker compose exec -T api node import-people.js /dev/stdin < danh-sach-nguoi-dung.xlsx
+```
 
 Máy khác trong mạng mở `http://<IP máy này>:8083`. Muốn chỉ máy này mở được, tạo tệp `.env` cạnh `compose.yaml`, ghi `FRONTEND_BIND=127.0.0.1:8083`.
 
@@ -157,8 +165,8 @@ Test máy chủ: đặt `PGUSER`, `PGPASSWORD`, `PGDATABASE` rồi `npm test` tr
 | `GET /api/state` | `{state, versions}`; `state` đúng hình dạng trong `frontend/src/store.jsx`, chỉ gồm phần người đăng nhập được xem |
 | `POST /api/changes` `{changes: [{collection, id, data, version}], log, link, op}` | Ghi một nhóm thay đổi, được hết hoặc không ghi gì. `data: null` là xóa; bỏ `version` khi tạo mới; 409 nếu người khác đã sửa trước. `op` là mã thao tác, gửi lại không bị ghi hai lần |
 | `POST /api/files` (nội dung tệp, tiêu đề `X-File-Name`), `GET`/`DELETE /api/files/:id` | Tệp minh chứng, tối đa 20 MB. Không xóa được tệp đang dùng |
-| `GET /api/accounts`, `PUT /api/accounts/:personId` `{username, password}` | QLCL, Ban Giám đốc cấp tài khoản cho nhân sự |
-| `POST /api/accounts/heads` | Cấp tài khoản cho mọi trưởng đơn vị chưa có, trả `[{personId, username, password}]` một lần duy nhất |
+| `GET /api/accounts`, `PUT /api/accounts/:personId` `{username}` | QLCL, Ban Giám đốc cấp hoặc đặt lại tài khoản; mật khẩu tạm bằng `username`. Chưa đổi mật khẩu tạm thì các API khác trả 403 kèm `mustChange` |
+| `POST /api/accounts/heads` | Cấp tài khoản cho mọi trưởng đơn vị chưa có, trả `[{personId, username}]` |
 | `POST /api/import` | Nhận tệp "Sao lưu ra tệp" của giao diện, **thay thế** toàn bộ dữ liệu |
 
 `collection`: `people`, `units`, `rounds`, `milestones`, `tasks`, `support`, `documents`, `overrides`, `resp`, `work`, `metrics`, `reports`, `dossiers` (mã `<kỳ>/<tiêu chuẩn>`), `unitChecks` (mã `<kỳ>/<đơn vị>/<tiêu chuẩn>`), `assessments` (mã `<kỳ>/<tiêu chuẩn>#<tiêu chí>`).

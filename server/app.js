@@ -1,12 +1,13 @@
-import { randomInt, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import express from 'express'
 import { canManageAll, canManageOrg, canManagePerson, canViewAll } from '../frontend/src/lib/perm.js'
 import { initialState } from '../frontend/src/lib/initial.js'
 import { COLLECTIONS, recordKey, toRecords, trace } from '../frontend/src/lib/records.js'
 import { isScoring } from '../frontend/src/lib/rules.js'
 import { descendantsOf } from '../frontend/src/lib/taskflow.js'
+import { firstFree, usernameFor } from '../frontend/src/lib/username.js'
 import { viewOf } from '../frontend/src/lib/view.js'
-import { changePassword, hashPassword, login, logout, normUsername, requireUser, validPassword } from './auth.js'
+import { changePassword, hashPassword, login, logout, normUsername, requireOwnPassword, requireUser, validPassword } from './auth.js'
 import { loadRecords, pool, put, upsert, writeTx } from './db.js'
 import { HttpError, check } from './policy.js'
 
@@ -163,44 +164,43 @@ async function getTrace(req, res) {
   res.json((line.changes || []).filter((c) => c.c !== 'people' && keys.has(recordKey({ collection: c.c, id: c.id }))))
 }
 
+// Cấp mới hoặc đặt lại: mật khẩu tạm là chính tên đăng nhập, đăng nhập xong phải đổi
 async function setAccount(req, res) {
   const { personId } = req.params
+  if (personId === req.user.id) throw new HttpError(400, 'Đổi mật khẩu của mình ở mục Đổi mật khẩu')
   const username = normUsername(req.body?.username)
   if (!/^[a-z0-9._-]{3,50}$/.test(username)) throw new HttpError(400, 'Tên đăng nhập gồm 3–50 ký tự: chữ không dấu, số, dấu . _ -')
-  const hash = await hashPassword(validPassword(req.body?.password))
+  const hash = await hashPassword(username)
   await writeTx(async (db) => {
     const { rows } = await db.query(`select data->>'name' as name, data from records where collection = 'people' and id = $1`, [personId])
     if (!rows[0]) throw new HttpError(404, 'Không tìm thấy nhân sự')
     if (!canManagePerson(req.user, rows[0].data)) throw new HttpError(403, 'Bạn không được cấp hoặc đặt lại tài khoản của người này')
+    // tài khoản không có đơn vị sẽ xem được mọi mục chưa ghi đơn vị
+    if (!rows[0].data.unitId) throw new HttpError(400, 'Xếp đơn vị cho người này trước khi cấp tài khoản')
     if ((await db.query('select 1 from accounts where username = $1 and person_id <> $2', [username, personId])).rowCount) throw new HttpError(409, 'Tên đăng nhập đã được dùng')
-    await db.query('insert into accounts values ($1, $2, $3) on conflict (person_id) do update set username = excluded.username, password_hash = excluded.password_hash', [personId, username, hash])
+    await db.query('insert into accounts values ($1, $2, $3, true) on conflict (person_id) do update set username = excluded.username, password_hash = excluded.password_hash, must_change = true', [personId, username, hash])
     await db.query('delete from sessions where person_id = $1', [personId])
     await addActivity(db, req.user.id, `Cấp tài khoản cho ${rows[0].name}`, '#/people')
   })
   res.status(204).end()
 }
 
-// Bỏ các ký tự dễ nhầm khi đọc trên giấy (0/o, 1/l/i)
-const CHARS = 'abcdefghjkmnpqrstuvwxyz23456789'
-const randomPassword = () => Array.from({ length: 10 }, () => CHARS[randomInt(CHARS.length)]).join('')
-
-// Cấp một lần cho mọi trưởng đơn vị chưa có tài khoản. Mật khẩu chỉ trả về lần này, máy chủ chỉ giữ bản băm.
+// Cấp một lần cho mọi trưởng đơn vị chưa có tài khoản
 async function setHeadAccounts(req, res) {
   const out = await writeTx(async (db) => {
     const { rows } = await db.query(
       `select r.data from records r where r.collection = 'people' and r.data->>'role' = 'manager' and not exists (select 1 from accounts a where a.person_id = r.id) order by r.seq`,
     )
-    const taken = new Set((await db.query('select username from accounts')).rows.map((a) => a.username))
-    const list = rows.map((r) => r.data).filter((p) => canManagePerson(req.user, p)).map((p) => {
-      const base = `truong.${normUsername(p.unitId).replace(/[^a-z0-9_-]/g, '').slice(0, 35)}`
-      let username = base
-      for (let n = 2; taken.has(username); n++) username = `${base}${n}`
-      taken.add(username)
-      return { personId: p.id, username, password: randomPassword() }
+    const taken = (await db.query('select username from accounts')).rows.map((a) => a.username)
+    const list = rows.map((r) => r.data).filter((p) => p.unitId && canManagePerson(req.user, p)).map((p) => {
+      // tên mặc định ("Trưởng Kế hoạch tổng hợp") không phải họ tên nên đặt theo mã đơn vị
+      const username = p.placeholder ? firstFree(`truong.${normUsername(p.unitId).replace(/[^a-z0-9_-]/g, '').slice(0, 35)}`, taken) : usernameFor(p.name, taken)
+      taken.push(username)
+      return { personId: p.id, username }
     })
     if (!list.length) return list
-    const hashes = await Promise.all(list.map((a) => hashPassword(a.password)))
-    await db.query('insert into accounts select * from unnest($1::text[], $2::text[], $3::text[])', [list.map((a) => a.personId), list.map((a) => a.username), hashes])
+    const hashes = await Promise.all(list.map((a) => hashPassword(a.username)))
+    await db.query('insert into accounts select *, true from unnest($1::text[], $2::text[], $3::text[])', [list.map((a) => a.personId), list.map((a) => a.username), hashes])
     await addActivity(db, req.user.id, `Cấp tài khoản cho ${list.length} trưởng đơn vị`, '#/people')
     return list
   })
@@ -285,6 +285,7 @@ app.use('/api', (req, res, next) => {
 })
 app.get('/api/me', (req, res) => res.json(req.user))
 app.post('/api/password', json, changePassword)
+app.use('/api', requireOwnPassword)
 app.get('/api/state', getState)
 app.post('/api/changes', express.json({ limit: '20mb' }), saveChanges)
 app.post('/api/import', admin, express.json({ limit: '300mb' }), importBackup)

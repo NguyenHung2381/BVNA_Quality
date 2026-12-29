@@ -1,8 +1,9 @@
 // Giai đoạn 2–3: tiến độ thực hiện mục tiêu, yêu cầu hỗ trợ, phễu minh bạch, nhắc hạn và báo vượt cấp
 // Tiến độ (state.work['code#no']) sống xuyên các kỳ, tách khỏi kết quả chấm Đạt / Không đạt của từng kỳ.
 import { META, STANDARDS, critKey, phaseDue, phaseOf } from '../data/catalog.js'
-import { dossierOf, hasParts, lastIssues, targetOf, undecided } from './dossier.js'
-import { assignmentOf, canAssessCrit, canConfirmEffect, canReview, canSetLead } from './perm.js'
+import { dossierActions, dossierOf, hasParts, lastIssues, targetOf, undecided } from './dossier.js'
+import { flowOf } from './flow.js'
+import { assignmentOf, canApproveWork, canAssessCrit, canConfirmEffect, canPassTask, canPassWork, canReview, canSetLead, taskStep } from './perm.js'
 import { ackDue, allCriteriaResp, leadScopes, leaderOf, needsAck, respOf, scopeLabel } from './resp.js'
 import { blank, critOf, dayOf, todayISO, daysLeft, hasBasis, isOverdue, isScoring, fmtDate, shiftDay } from './rules.js'
 import { remindersOf } from './remind.js'
@@ -50,12 +51,11 @@ export function workDue(state, code, no, r = respOf(state, code, no)) {
   return { due: stdDue(state, a, critOf(state.overrides, code, no).level), fromPlan: true }
 }
 
-// Hạn của việc khắc phục: hạn đề xuất khi chấm, rồi hạn của tiêu chí; đã qua cả hai thì lấy 30 ngày kể từ hôm nay
-export const FIX_DAYS = 30
+// Hạn của việc khắc phục: hạn đề xuất khi chấm, rồi hạn của tiêu chí; đã qua cả hai thì tính từ hôm nay theo cấu hình quy trình
 export function fixDue(state, code, no) {
   const today = todayISO()
   const x = state.assessments[state.activeRoundId]?.[critKey(code, no)]
-  return [x?.due, workDue(state, code, no).due].find((d) => d >= today) || shiftDay(today, FIX_DAYS)
+  return [x?.due, workDue(state, code, no).due].find((d) => d >= today) || shiftDay(today, flowOf(state).days.fix)
 }
 
 // Trạng thái thực hiện của 1 tiêu chí đã phân giải phân công (r từ resolveResp / allCriteriaResp)
@@ -229,15 +229,16 @@ export function workloadMap(list) {
 }
 
 // ---------- Báo vượt cấp ----------
-// Quá hạn 1–7 ngày: trưởng khoa; 8–14 ngày: Phòng QLCL; trên 14 ngày: lãnh đạo chỉ đạo tiêu chuẩn
+// Mới quá hạn: trưởng khoa; quá days.escAdmin ngày: Phòng QLCL; quá days.escLeader ngày: lãnh đạo chỉ đạo tiêu chuẩn
 export const ESC_LEVEL = {
   1: { label: 'Trưởng khoa', cls: 's-review' },
   2: { label: 'Phòng QLCL', cls: 's-overdue' },
   3: { label: 'Lãnh đạo chỉ đạo', cls: 's-overdue' },
 }
-const escLevel = (days) => (days > 14 ? 3 : days > 7 ? 2 : 1)
 
 export function escalations(state, list = allWork(state)) {
+  const { escAdmin, escLeader } = flowOf(state).days
+  const escLevel = (days) => (days > escLeader ? 3 : days > escAdmin ? 2 : 1)
   const out = []
   for (const c of list) {
     if (!c.applicable) continue
@@ -269,7 +270,7 @@ export function escalations(state, list = allWork(state)) {
         person: c.w.blocker.by,
         due: dayOf(c.w.blocker.at),
         days,
-        level: days > 7 ? 3 : 2,
+        level: days > escAdmin ? 3 : 2,
         status: 'Báo vướng mắc',
         leader: leaderOf(state, c.code),
         to: `/standards/${c.code}?c=${c.no}`,
@@ -378,8 +379,11 @@ export function alertsFor(state, me, all = allWork(state)) {
     const d = daysLeft(q.due)
     if (d != null && d <= 7) push(d < 0 ? 'critical' : 'warning', `Hỗ trợ ${q.code}: ${q.content}`, d < 0 ? `Quá hạn ${-d} ngày` : `Còn ${d} ngày`, '/me')
   }
-  const toReviewTasks = state.tasks.filter((t) => t.status === 'review' && (t.createdBy === me.id || (t.ownerId ? t.ownerId === me.id : isHead && t.unitId === me.unitId && t.assigneeId !== me.id)))
+  const toReviewTasks = state.tasks.filter((t) => t.status === 'review' && (t.createdBy === me.id || (t.ownerId ? t.ownerId === me.id : isHead && t.unitId === me.unitId && t.assigneeId !== me.id)) && !taskStep(state, t))
   for (const t of toReviewTasks) push('blue', `Chờ bạn nghiệm thu: ${t.title}`, '', `/tasks?open=${t.id}`)
+  for (const t of state.tasks.filter((t) => canPassTask(state, me, t))) push('blue', `Chờ bạn duyệt, bước "${taskStep(state, t).name}": ${t.title}`, '', `/tasks?open=${t.id}`)
+  const toPass = list.filter((c) => c.status === 'review' && canPassWork(state, me, c, c.w))
+  if (toPass.length) push('blue', `${toPass.length} minh chứng chờ bạn duyệt trong khoa`, toPass.map((c) => `${c.code} · tc ${c.no}`).slice(0, 4).join(', '), '/me?tab=approve')
 
   // trưởng đơn vị: nhiệm vụ cấp trên giao
   if (isHead || isAdmin) {
@@ -411,10 +415,9 @@ export function alertsFor(state, me, all = allWork(state)) {
   if (review.length) push(review.some((x) => x.d.reviewDue && x.d.reviewDue < todayISO()) ? 'critical' : 'blue', `${review.length} hồ sơ chờ bạn thẩm định`, codesOf(review), '/review')
   if (reviewer) count('submitted', 'blue', 'hồ sơ mới gửi, chưa phân công thẩm định', '/review', (x) => !x.d.reviewerId)
   if (reviewer) count('partial', 'blue', 'hồ sơ mới gửi một phần, chưa phân công thẩm định', '/review', (x) => !x.d.reviewerId && hasParts(x.d))
-  if (isLeader) {
-    count('pending', 'blue', 'hồ sơ chờ phê duyệt', '/review')
-    count('approved', 'warning', 'hồ sơ đã duyệt còn tiêu chí Không đạt chưa quyết định khắc phục', '/review', (x) => undecided(state, x.code).length)
-  }
+  const can = (x, ...keys) => dossierActions(state, me, x.code).some((k) => keys.includes(k))
+  count('pending', 'blue', 'hồ sơ chờ bạn duyệt', '/review', (x) => can(x, 'pass', 'approve'))
+  count('approved', 'warning', 'hồ sơ đã duyệt còn tiêu chí Không đạt chưa quyết định khắc phục', '/review', (x) => can(x, 'fix') && undecided(state, x.code).length)
   if (isLeader || isAdmin) for (const r of state.rounds.filter((r) => r.status === 'draft')) push('warning', `Kỳ "${r.name}" chưa mở`, '', '/rounds')
   if (reviewer) {
     const eff = state.tasks.filter((t) => canConfirmEffect(me, t)).length
@@ -427,7 +430,7 @@ export function alertsFor(state, me, all = allWork(state)) {
     for (const r of remindersOf(state).filter((r) => r.unsent && r.unit === u && !r.handled)) push(r.days < 0 ? 'critical' : 'warning', r.title, `Hạn ${fmtDate(r.due)}`, r.kind === 'assign' ? r.to : '/reminders')
     const pendingAck = leadScopes(state).filter((s) => s.lead === u && needsAck(s)).map(ackDue).sort()
     if (pendingAck.length) push(pendingAck[0] < todayISO() ? 'critical' : 'warning', `${pendingAck.length} phạm vi chủ trì chờ khoa nhận`, `Hạn ${fmtDate(pendingAck[0])}`, '/unit')
-    const rv = list.filter((c) => c.lead === u && c.status === 'review')
+    const rv = list.filter((c) => c.lead === u && c.status === 'review' && canApproveWork(state, me, c, c.w))
     if (rv.length) push('blue', `${rv.length} mục tiêu chờ bạn duyệt bằng chứng`, '', '/unit?tab=todo')
     const inbox = (state.support || []).filter((q) => q.toUnit === u && q.status === 'sent')
     if (inbox.length) push('blue', `${inbox.length} yêu cầu hỗ trợ mới gửi đến khoa`, '', '/unit?tab=todo')
@@ -447,12 +450,12 @@ export function alertsFor(state, me, all = allWork(state)) {
     const rej = (state.support || []).filter((q) => q.status === 'rejected' && !q.arbitrated)
     if (rej.length) push('warning', `${rej.length} yêu cầu hỗ trợ bị từ chối cần phân xử`, '', '/assign')
     const esc = escalations(state, list).filter((e) => e.level >= 2)
-    if (esc.length) push('critical', `${esc.length} việc đã báo vượt cấp lên QLCL`, 'Quá hạn trên 7 ngày hoặc báo vướng mắc', '/progress?tab=esc')
+    if (esc.length) push('critical', `${esc.length} việc đã báo vượt cấp lên QLCL`, `Quá hạn trên ${flowOf(state).days.escAdmin} ngày hoặc báo vướng mắc`, '/progress?tab=esc')
   }
   // Lãnh đạo chỉ đạo
   if (isLeader) {
     const esc = escalations(state, list).filter((e) => e.level >= 3 && (!e.leader || e.leader === me.id))
-    if (esc.length) push('critical', `${esc.length} việc quá hạn trên 14 ngày ở tiêu chuẩn bạn chỉ đạo`, '', '/progress?tab=esc')
+    if (esc.length) push('critical', `${esc.length} việc quá hạn trên ${flowOf(state).days.escLeader} ngày ở tiêu chuẩn bạn chỉ đạo`, '', '/progress?tab=esc')
   }
   for (const m of state.milestones) {
     const d = daysLeft(m.due)

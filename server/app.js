@@ -3,6 +3,8 @@ import express from 'express'
 import { canManageAll, canManageOrg, canManagePerson, canViewAll } from '../frontend/src/lib/perm.js'
 import { initialState } from '../frontend/src/lib/initial.js'
 import { COLLECTIONS, recordKey, toRecords, trace } from '../frontend/src/lib/records.js'
+import { flowOf } from '../frontend/src/lib/flow.js'
+import { MAX_UPLOAD, fileBlock, fileType } from '../frontend/src/lib/report.js'
 import { isScoring } from '../frontend/src/lib/rules.js'
 import { descendantsOf } from '../frontend/src/lib/taskflow.js'
 import { firstFree, usernameFor } from '../frontend/src/lib/username.js'
@@ -84,6 +86,9 @@ async function saveChanges(req, res) {
     if (!self || (canManageAll(me) && !canManageAll(self)) || (canManageOrg(me) && !canManageOrg(self))) throw new HttpError(400, 'Không thể tự xóa hoặc tự bỏ quyền quản trị của mình')
 
     const ids = (collection) => removed.filter((r) => r.collection === collection).map((r) => r.id)
+    // xóa hẳn thì nhật ký, chữ ký duyệt của họ mất tên
+    if (ids('people').length && (await db.query('select 1 from activity where user_id = any($1) limit 1', [ids('people')])).rowCount)
+      throw new HttpError(400, 'Người này đã có thao tác trong hệ thống nên không xóa được. Hãy thu hồi tài khoản')
     if (removed.length)
       await db.query('delete from records r using unnest($1::text[], $2::text[]) as g(c, i) where r.collection = g.c and r.id = g.i', [removed.map((r) => r.collection), removed.map((r) => r.id)])
     await db.query('delete from accounts where person_id = any($1)', [ids('people')])
@@ -126,7 +131,7 @@ async function getState(req, res) {
 
 // Nhận tệp "Sao lưu ra tệp" của frontend, THAY THẾ toàn bộ dữ liệu nghiệp vụ. Tài khoản của người còn trong tệp được giữ lại.
 async function importBackup(req, res) {
-  const { files = [], ...s } = req.body || {}
+  const { files = [], log, ...s } = req.body || {}
   if (!s.version || !isObject(s.assessments) || !Array.isArray(s.people)) throw new HttpError(400, 'Tệp không đúng định dạng sao lưu của hệ thống')
   if (!canManageAll(s.people.find((p) => p?.id === req.user.id))) throw new HttpError(400, 'Tệp sao lưu không có người đang đăng nhập với vai trò quản trị')
   const records = toRecords(s)
@@ -147,7 +152,7 @@ async function importBackup(req, res) {
          on conflict (id) do update set name = excluded.name, type = excluded.type, data = excluded.data`,
         [f.id, f.name, String(f.type || ''), Buffer.from(f.data.slice(f.data.indexOf(',') + 1), 'base64'), req.user.id],
       )
-    await addActivity(db, req.user.id, 'Khôi phục dữ liệu từ tệp sao lưu', null)
+    await addActivity(db, req.user.id, typeof log === 'string' && log ? log.slice(0, 500) : 'Khôi phục dữ liệu từ tệp sao lưu', null)
   })
   res.json({ records: records.length, files: files.length })
 }
@@ -164,6 +169,26 @@ async function getTrace(req, res) {
   res.json((line.changes || []).filter((c) => c.c !== 'people' && keys.has(recordKey({ collection: c.c, id: c.id }))))
 }
 
+// Nhân sự mà người đang đăng nhập được quản lý tài khoản
+async function managedPerson(db, me, id) {
+  const { rows } = await db.query(`select data from records where collection = 'people' and id = $1`, [id])
+  if (!rows[0]) throw new HttpError(404, 'Không tìm thấy nhân sự')
+  if (!canManagePerson(me, rows[0].data)) throw new HttpError(403, 'Bạn không được quản lý tài khoản của người này')
+  return rows[0].data
+}
+
+// Thu hồi: mất quyền vào ngay (phiên xóa theo tài khoản), họ tên và lịch sử giữ nguyên
+async function removeAccount(req, res) {
+  const { personId } = req.params
+  if (personId === req.user.id) throw new HttpError(400, 'Không tự thu hồi tài khoản của mình')
+  await writeTx(async (db) => {
+    const p = await managedPerson(db, req.user, personId)
+    const { rowCount } = await db.query('delete from accounts where person_id = $1', [personId])
+    if (rowCount) await addActivity(db, req.user.id, `Thu hồi tài khoản của ${p.name}`, '#/people')
+  })
+  res.status(204).end()
+}
+
 // Cấp mới hoặc đặt lại: mật khẩu tạm là chính tên đăng nhập, đăng nhập xong phải đổi
 async function setAccount(req, res) {
   const { personId } = req.params
@@ -172,15 +197,13 @@ async function setAccount(req, res) {
   if (!/^[a-z0-9._-]{3,50}$/.test(username)) throw new HttpError(400, 'Tên đăng nhập gồm 3–50 ký tự: chữ không dấu, số, dấu . _ -')
   const hash = await hashPassword(username)
   await writeTx(async (db) => {
-    const { rows } = await db.query(`select data->>'name' as name, data from records where collection = 'people' and id = $1`, [personId])
-    if (!rows[0]) throw new HttpError(404, 'Không tìm thấy nhân sự')
-    if (!canManagePerson(req.user, rows[0].data)) throw new HttpError(403, 'Bạn không được cấp hoặc đặt lại tài khoản của người này')
+    const p = await managedPerson(db, req.user, personId)
     // tài khoản không có đơn vị sẽ xem được mọi mục chưa ghi đơn vị
-    if (!rows[0].data.unitId) throw new HttpError(400, 'Xếp đơn vị cho người này trước khi cấp tài khoản')
+    if (!p.unitId) throw new HttpError(400, 'Xếp đơn vị cho người này trước khi cấp tài khoản')
     if ((await db.query('select 1 from accounts where username = $1 and person_id <> $2', [username, personId])).rowCount) throw new HttpError(409, 'Tên đăng nhập đã được dùng')
     await db.query('insert into accounts values ($1, $2, $3, true) on conflict (person_id) do update set username = excluded.username, password_hash = excluded.password_hash, must_change = true', [personId, username, hash])
     await db.query('delete from sessions where person_id = $1', [personId])
-    await addActivity(db, req.user.id, `Cấp tài khoản cho ${rows[0].name}`, '#/people')
+    await addActivity(db, req.user.id, `Cấp tài khoản cho ${p.name}`, '#/people')
   })
   res.status(204).end()
 }
@@ -216,8 +239,13 @@ async function uploadFile(req, res) {
     // tên mã hóa sai thì báo lỗi như thiếu tên
   }
   if (!name) throw new HttpError(400, 'Thiếu tên tệp trong tiêu đề X-File-Name (encodeURIComponent)')
+  const { rows } = await pool.query("select data from records where collection = 'settings' and id = 'flow'")
+  const { uploads } = flowOf({ settings: { flow: rows[0]?.data } })
+  const type = fileType(name, uploads) // loại lưu theo đuôi tệp, không theo loại người gửi khai
+  const block = fileBlock({ name, size: req.body.length }, uploads)
+  if (block) throw new HttpError(type ? 413 : 415, `Tệp ${block}`)
   const id = `f${randomUUID()}`
-  await pool.query('insert into files (id, name, type, data, uploaded_by) values ($1, $2, $3, $4, $5)', [id, name, req.get('content-type') || '', req.body, req.user.id])
+  await pool.query('insert into files (id, name, type, data, uploaded_by) values ($1, $2, $3, $4, $5)', [id, name, type, req.body, req.user.id])
   res.status(201).json({ id })
 }
 
@@ -293,7 +321,8 @@ app.get('/api/activity/:id', getTrace)
 app.get('/api/accounts', orgAdmin, async (req, res) => res.json((await pool.query('select person_id as "personId", username from accounts order by username')).rows))
 app.post('/api/accounts/heads', orgAdmin, setHeadAccounts)
 app.put('/api/accounts/:personId', orgAdmin, json, setAccount)
-app.post('/api/files', express.raw({ type: () => true, limit: '20mb' }), uploadFile)
+app.delete('/api/accounts/:personId', orgAdmin, removeAccount)
+app.post('/api/files', express.raw({ type: () => true, limit: `${MAX_UPLOAD}mb` }), uploadFile)
 app.get('/api/files/:id', downloadFile)
 app.delete('/api/files/:id', removeFile)
 app.delete('/api/files', admin, async (req, res) => {

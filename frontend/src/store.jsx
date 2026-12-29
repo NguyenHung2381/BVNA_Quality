@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from 'react'
 import { DEFAULT_ASSIGN, UNIT_BY_ID, STD_BY_CODE } from './data/catalog'
-import { buildDemo } from './lib/demo'
 import { initialState } from './lib/initial'
 import { merge } from './lib/records'
 import { parseKey, respAt, scopeLabel } from './lib/resp'
-import { DIRECT_NOTE, canApproveWork, isUnitHead } from './lib/perm'
+import { DIRECT_NOTE, canApproveWork, canPassTask, canPassWork, canStandInTask, canStandInWork, isUnitHead, taskStep, workStep } from './lib/perm'
 import { applyDossier, dossierActions, dossierBlock, dossierKey, returnWork } from './lib/dossier'
 import { applyCrits, applyImport, importSummary, scopeRounds, writeCrit } from './lib/criteria'
+import { flowBlock } from './lib/flow'
 import { settle, todayISO } from './lib/rules'
-import { getSnapshot, importState, mutate, subscribe } from './lib/sync'
+import { getSnapshot, importState, mutate, subscribe, sync } from './lib/sync'
 import { cancelSupportTask, countedSteps, descendantsOf, finishSupport, rollup, syncAll, syncProgress } from './lib/taskflow'
 import { checkKey } from './lib/unitCheck'
 
@@ -26,12 +26,7 @@ export const ROLES = {
 }
 
 // Nhận tệp sao lưu, tính lại tiến độ theo nhiệm vụ cụ thể
-function restore(saved) {
-  const s = { ...initialState(), ...saved }
-  // dữ liệu minh họa cũ chưa ghi ai giao các nhiệm vụ cụ thể
-  for (const t of s.tasks) if (/^demo-t\d+$/.test(t.id)) for (const c of t.checklist || []) if (/^c\d$/.test(c.id)) c.by ||= t.createdBy
-  return syncAll(s)
-}
+const restore = (saved) => syncAll({ ...initialState(), ...saved })
 
 // Nạp thay toàn bộ dữ liệu; luôn giữ người đang đăng nhập để không tự khóa mình
 function replaceWith(s) {
@@ -142,6 +137,7 @@ const applyWork = (d, keys, patch) => {
       if (direct) Object.assign(w, { status: 'approved', direct: true })
       else delete w.direct
       w.history = [...(w.history || []), { at, by: d.currentUserId, status: w.status, note: direct ? DIRECT_NOTE : patch.note || '' }]
+      if (patch.status === 'review') delete w.passed // nộp lại thì qua lại các bước trong khoa
       if (patch.status === 'review') Object.assign(w, { submittedBy: d.currentUserId, submittedAt: at })
       if (w.status === 'approved') Object.assign(w, { approvedBy: d.currentUserId, approvedAt: at })
       if (patch.status !== 'returned' && !('note' in patch)) delete w.note
@@ -151,12 +147,29 @@ const applyWork = (d, keys, patch) => {
     d.work[k] = w
   }
 }
+// x: kết quả hoặc công việc đang chờ; r: phân công của tiêu chí, chỉ có với kết quả
+const passStep = (d, x, can, canStandIn, stepOf, r) => {
+  const me = d.people.find((p) => p.id === d.currentUserId)
+  const args = r ? [r, x] : [x]
+  const instead = canStandIn(d, me, ...args)
+  if (!instead && !can(d, me, ...args)) throw new Error('bước này đã có người duyệt hoặc bị trả lại')
+  const step = stepOf(d, ...args)
+  const at = new Date().toISOString()
+  x.passed = [...(x.passed || []), step.id]
+  x.history = [...(x.history || []), { at, by: me.id, status: 'review', name: step.name, ...(instead && { instead }) }]
+  x.updatedAt = at
+  if (r) x.updatedBy = me.id
+}
 const linkOf = (key) => `#/standards/${parseKey(key).code}`
 
 const api = {
   replaceAll: (s, files) => replaceWith({ ...restore(s), files }),
-  reset: () => replaceWith(initialState()),
-  loadDemo: () => replaceWith(syncAll(buildDemo(initialState()))),
+  // Bắt đầu chạy thật: bỏ kết quả chạy thử, giữ người, tài khoản, đơn vị, phân công, kỳ, lộ trình, cấu hình quy trình
+  clearTrial: async () => {
+    await sync() // lấy bản mới nhất để không ghi đè phân công người khác vừa lưu
+    const { people, units, overrides, resp, rounds, milestones, settings } = getSnapshot().state
+    return importState({ ...initialState(), people, units, overrides, resp, rounds, milestones, settings, log: 'Xóa dữ liệu chạy thử, bắt đầu chạy thật' })
+  },
 
   // ----- đánh giá -----
   setAssessment: (code, no, patch, logText) =>
@@ -170,7 +183,7 @@ const api = {
       r[k] = settle(a, d.documents)
       // trưởng khoa chấm xong là duyệt luôn minh chứng đầu mối đã nộp
       const me = d.people.find((p) => p.id === d.currentUserId)
-      if (patch.result && r[k].result === patch.result && w?.status === 'review' && canApproveWork(me, respAt(d, k), w)) applyWork(d, [k], { status: 'approved' })
+      if (patch.result && r[k].result === patch.result && w?.status === 'review' && canApproveWork(d, me, respAt(d, k), w)) applyWork(d, [k], { status: 'approved' })
     }, logText || `Cập nhật tiêu chí ${code}.${no}`, `#/standards/${code}`),
   // fn: danh sách tệp cũ => mới. Không đổi updatedAt: tệp tải xong lúc người dùng đang gõ, đổi sẽ xóa phần đang nhập ở tiêu chí.
   setSampleFiles: (round, code, no, sampleId, fn) =>
@@ -343,6 +356,23 @@ const api = {
       [].concat(keys).length === 1 ? `#/standards/${[].concat(keys)[0].split('#')[0]}?c=${[].concat(keys)[0].split('#')[1]}` : '#/unit',
     ),
 
+  // Người duyệt một bước trong khoa, hoặc trưởng khoa duyệt thay, cho kết quả qua bước đang chờ
+  passWork: (k, lbl) =>
+    mutate(
+      (d) => passStep(d, d.work[k], canPassWork, canStandInWork, workStep, respAt(d, k)),
+      (prev) => `${canStandInWork(prev, prev.people.find((p) => p.id === prev.currentUserId), respAt(prev, k), prev.work[k]) ? 'Duyệt thay' : 'Duyệt'} minh chứng ${lbl}, bước "${workStep(prev, respAt(prev, k), prev.work[k])?.name}"`,
+      `#/standards/${k.split('#')[0]}?c=${k.split('#')[1]}`,
+    ),
+  passTask: (id) =>
+    mutate(
+      (d) => passStep(d, d.tasks.find((t) => t.id === id), canPassTask, canStandInTask, taskStep),
+      (prev) => {
+        const t = prev.tasks.find((x) => x.id === id)
+        return `${canStandInTask(prev, prev.people.find((p) => p.id === prev.currentUserId), t) ? 'Duyệt thay' : 'Duyệt'} công việc "${t.title}", bước "${taskStep(prev, t)?.name}"`
+      },
+      '#/tasks',
+    ),
+
   // ----- yêu cầu hỗ trợ -----
   // q: { code, nos, fromUnit, toUnit, content, due }
   sendSupport: (q) =>
@@ -423,6 +453,7 @@ const api = {
         const t = (d.tasks[i] = { ...d.tasks[i], updatedAt: now })
         if (t.assigneeId === d.currentUserId) delete t.remind
         if (['review', 'done'].includes(t.status)) delete t.returned
+        if (t.status !== status && t.status === 'review') delete t.passed
         if (t.status !== status) t.history = [...(t.history || []), { at: now, by: d.currentUserId, status: t.status }]
         syncProgress(d.tasks, t)
         rollup(d.tasks, task.id)
@@ -438,6 +469,7 @@ const api = {
   setTaskStatus: (id, status) =>
     mutate((d) => {
       const t = d.tasks.find((x) => x.id === id)
+      if (status === 'review' && t.status !== status) delete t.passed // nộp lại thì qua lại các bước trong khoa
       t.status = status
       t.updatedAt = new Date().toISOString()
       if (status === 'done') t.doneAt = t.updatedAt
@@ -504,6 +536,7 @@ const api = {
         if (t.status === 'review' && status === 'doing' && note) t.returned = { at, by: d.currentUserId, text: note }
         else if (status === 'review') delete t.returned
         if (status && status !== t.status) {
+          if (status === 'review') delete t.passed
           t.status = status
           t.history = [...(t.history || []), { at, by: d.currentUserId, status }]
         }
@@ -619,6 +652,14 @@ const api = {
     mutate((d) => {
       if (mergeInto(d.units, u, base) < 0) d.units.push(u)
     }, logText || `Lưu đơn vị ${u.name}`, logText ? '#/network' : '#/units'),
+
+  // ----- cấu hình quy trình -----
+  saveFlow: (flow) =>
+    mutate((d) => {
+      const block = flowBlock(d, flow)
+      if (block) throw new Error(block)
+      d.settings.flow = flow
+    }, `Cấu hình quy trình: ${[flow.review && 'Thẩm định', ...flow.steps.map((s) => s.name)].filter(Boolean).join(' → ')}`, '#/flow'),
 
   // ----- lộ trình -----
   // round: đợt lập cùng lúc cho mốc này, có thể bỏ trống

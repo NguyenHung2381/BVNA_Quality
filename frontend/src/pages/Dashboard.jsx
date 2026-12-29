@@ -8,6 +8,7 @@ import { Table } from '../components/DataTable'
 import { Stat, ResultBar, QualityBadge, ScopeFilter, Tabs, go, Progress, PageHead } from '../components/ui'
 import { allWork, funnel, leadStats, unitRanking, escalations } from '../lib/work'
 import { leadScopes, respProgress } from '../lib/resp'
+import { flowOf } from '../lib/flow'
 import { canOpen } from '../lib/view'
 import { FunnelChart } from './Progress'
 
@@ -54,14 +55,14 @@ export default function Dashboard() {
 
   // [số lượng, màu, nội dung, ghi chú, trang xử lý]; mục bằng 0 hoặc không có quyền mở thì ẩn
   const todo = [
-    [esc.filter((e) => e.level >= 2).length, 'critical', 'việc đã báo vượt cấp', 'Quá hạn trên 7 ngày, báo vướng mắc hoặc khoa chưa nhận phân công', '/progress?tab=esc'],
+    [esc.filter((e) => e.level >= 2).length, 'critical', 'việc đã báo vượt cấp', `Quá hạn trên ${flowOf(state).days.escAdmin} ngày, báo vướng mắc hoặc khoa chưa nhận phân công`, '/progress?tab=esc'],
     [W.filter((c) => c.applicable && c.a.result === 'khongdat' && isHighRisk(riskOf(c.a.freq, c.a.impact))).length, 'critical', 'tiêu chí Không đạt có nguy cơ Cao / Rất cao', 'Cần quyết định khắc phục', '/risks'],
     [assigning ? 0 : p1.filter((s) => belowStandard(H.per[s.code].quality)).length, 'warning-ink', 'tiêu chuẩn Ưu tiên 1 chưa đạt Mức Tiêu chuẩn', `An toàn người bệnh, hạn văn bản Mức 1: ${fmtDate(phaseDue(state, 1))}`, '/standards?phase=1'],
     [lacking('scope', 'lead', 'leader', 'sent'), 'warning-ink', 'tiêu chuẩn chưa giao xong', 'Thiếu phạm vi, đơn vị chủ trì, lãnh đạo chỉ đạo hoặc chưa gửi khoa', '/assign?gap=todo'],
     [leadScopes(state).filter((s) => s.ack?.status === 'transfer' && inScope(s.code)).length, 'warning-ink', 'phần khoa trả lại, chờ giao lại', '', '/assign?gap=transfer'],
     [support.filter((q) => q.status === 'rejected' && !q.arbitrated).length, 'warning-ink', 'yêu cầu hỗ trợ bị từ chối, chờ phân xử', '', '/assign'],
     [dossiers('submitted', 'reviewing'), 'blue', 'hồ sơ chờ thẩm định', '', '/review'],
-    [dossiers('pending'), 'blue', 'hồ sơ chờ Ban Giám đốc phê duyệt', '', '/review'],
+    [dossiers('pending'), 'blue', 'hồ sơ chờ duyệt', '', '/review'],
   ].filter(([n, , , , to]) => n && canOpen(state, me, to))
   const milestones = state.milestones.filter((m) => m.status !== 'done').slice(0, 3)
 

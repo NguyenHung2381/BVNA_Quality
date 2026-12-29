@@ -1,8 +1,9 @@
 // Quy tắc phân quyền, dùng chung cho giao diện và máy chủ (server/policy.js) nên không import React ở đây
 import { DEFAULT_ASSIGN } from '../data/catalog.js'
+import { UNIT_STAFF, flowOf } from './flow.js'
 import { resolveResp } from './resp.js'
 import { isScoring, scopeOf } from './rules.js'
-import { HEAD_ROLES, inTeam, isHeadTask, isLeadTask } from './taskflow.js'
+import { HEAD_ROLES, closeBlock, inTeam, isHeadTask, isLeadTask } from './taskflow.js'
 
 export function assignmentOf(state, code, round = state.activeRoundId) {
   const s = scopeOf(state.overrides[code], round)
@@ -72,8 +73,28 @@ export const canApproveCrit = (u, r) => canManageScope(u, r.lead)
 // Trưởng đơn vị chủ trì tự làm thì không qua bước khoa duyệt, chuyển thẳng QLCL và ghi rõ (work.direct)
 export const isUnitHead = (u, r) => HEAD_ROLES.includes(u?.role) && u.unitId === r.lead
 export const DIRECT_NOTE = 'Trưởng khoa trực tiếp thực hiện'
-// Duyệt kết quả w đã nộp: người nộp không tự duyệt, trừ trưởng đơn vị trực tiếp làm
-export const canApproveWork = (u, r, w) => canApproveCrit(u, r) && (w?.submittedBy !== u.id || isUnitHead(u, r))
+
+// Các bước trong khoa áp dụng cho việc của người by, kèm who: ai duyệt được. Tổ trưởng duyệt người trong tổ mình; người chọn đích danh duyệt việc của khoa mình.
+// Khoa không có ai phù hợp thì bỏ qua bước đó. Trưởng đơn vị tự làm thì không qua các bước này.
+function unitSteps(state, steps, unitId, by, ok = () => true) {
+  const p = state.people.find((x) => x.id === by)
+  if (!steps.length || !UNIT_STAFF.includes(p?.role)) return []
+  return steps
+    .map((s) => ({ ...s, who: state.people.filter((x) => x.unitId === unitId && x.id !== by && UNIT_STAFF.includes(x.role) && (s.people.includes(x.id) || (s.roles.includes(x.role) && inTeam(p, x))) && ok(x)) }))
+    .filter((s) => s.who.length)
+}
+const firstOpen = (steps, x) => steps.find((s) => x.status !== 'review' || !x.passed?.includes(s.id))
+const isIn = (step, u) => !!step?.who.some((p) => p.id === u.id)
+
+// r: phân công của tiêu chí, w: kết quả đã nộp
+const workSteps = (state, r, w) => (w?.status === 'review' ? unitSteps(state, flowOf(state).workSteps, r.lead, w.submittedBy) : [])
+export const workStep = (state, r, w) => firstOpen(workSteps(state, r, w), w) // bước đang chờ, không có thì đến lượt trưởng khoa
+export const canPassWork = (state, u, r, w) => isIn(workStep(state, r, w), u)
+// Trưởng khoa duyệt thay bước đang chờ khi người của bước đó vắng; lịch sử ghi instead
+export const canStandInWork = (state, u, r, w) => isUnitHead(u, r) && !!workStep(state, r, w)
+export const reviewsWork = (state, u, r, w) => workSteps(state, r, w).some((s) => isIn(s, u))
+// Duyệt kết quả w đã nộp: xong các bước trong khoa; người nộp không tự duyệt, trừ trưởng đơn vị trực tiếp làm
+export const canApproveWork = (state, u, r, w) => canApproveCrit(u, r) && !workStep(state, r, w) && (w?.submittedBy !== u.id || isUnitHead(u, r))
 // Xác nhận hiệu quả cải tiến: không phải người thực hiện. Đóng việc còn cần minh chứng (effectBlock)
 export const canConfirmEffect = (u, t) => (canReview(u) || u.role === 'leader') && !!t.capa && t.status === 'done' && t.assigneeId !== u.id && !t.capa.effects?.at(-1)?.ok
 export const effectBlock = (t, ok) => (ok && !t.report?.proofs?.length ? 'Việc chưa có minh chứng hoàn thành nên chưa đóng được. Bổ sung ở phần Kết quả và minh chứng của việc.' : null)
@@ -115,3 +136,15 @@ export function canCloseTask(u, t) {
 // Chia tiếp việc được giao: trưởng khoa → tổ trưởng, nhân viên; tổ trưởng → nhân viên trong tổ
 export const canDelegate = (state, u, t) =>
   t.status !== 'done' && ((isHeadTask(state, t) && canManageScope(u, t.unitId)) || (isLeadTask(state, t) && (t.assigneeId === u.id || canManageScope(u, t.unitId))))
+
+// Bước trong khoa trước khi nghiệm thu. Việc tự giao và việc hỗ trợ khoa khác (đóng cùng yêu cầu) không qua các bước này; người nghiệm thu được thì khỏi xem trước
+const taskSteps = (state, t) => (t.supportId || t.createdBy === t.assigneeId ? [] : unitSteps(state, flowOf(state).taskSteps, t.unitId, t.assigneeId, (p) => !canCloseTask(p, t)))
+export const taskStep = (state, t) => firstOpen(taskSteps(state, t), t)
+export const canPassTask = (state, u, t) => t.status === 'review' && isIn(taskStep(state, t), u)
+export const canStandInTask = (state, u, t) => t.status === 'review' && isUnitHead(u, { lead: t.unitId }) && canCloseTask(u, t) && !!taskStep(state, t)
+export const reviewsTask = (state, u, t) => taskSteps(state, t).some((s) => isIn(s, u))
+// Lý do chưa được nộp / hoàn thành nhiệm vụ, hoặc null
+export function taskBlock(state, t, status) {
+  const step = status === 'done' && taskStep(state, t)
+  return closeBlock(state.tasks, t, status) || (step ? `Việc phải nộp nghiệm thu và qua bước "${step.name}" trước (${step.who.map((p) => p.name).join(', ')}).` : null)
+}

@@ -2,10 +2,10 @@
 // tổ trưởng chia tiếp việc mình nhận cho nhân viên trong tổ
 import { Fragment, useState } from 'react'
 import { Plus, Trash2, Check, Undo2, BellRing, Pencil, Send, Users, Split } from 'lucide-react'
-import { useStore, useMe, uid, unitName, personName, canDelegate, canEditTask, canCloseTask } from '../store'
+import { useStore, useMe, uid, unitName, personName, canDelegate, canEditTask, canCloseTask, canPassTask, canStandInTask, taskStep } from '../store'
 import { TASK_STATUS, critOf, isOverdue, fmtDate, daysLeft } from '../lib/rules'
 import { childrenOf, countedSteps, flowStats, givenSteps, inTeam, isLeadTask, stepProgress, taskProgress } from '../lib/taskflow'
-import { StepEditor, StepList, newStep } from './Steps'
+import { StepEditor, StepList, newStep, standIn } from './Steps'
 import { Table } from './DataTable'
 import { ask, Modal, DateInput, Field, Avatar, PeoplePicker, Progress, StatusBadge, Options, ModalFoot, Select, need } from './ui'
 
@@ -337,13 +337,23 @@ export function TaskActions({ task: t, compact, onOpen }) {
   const active = t.status === 'todo' || t.status === 'doing'
   const edit = canEditTask(me, t)
   const mine = t.assigneeId === me.id
+  const step = t.status === 'review' ? taskStep(state, t) : null
+  const pass = canPassTask(state, me, t)
   return (
     <span className="work-actions">
-      {t.status === 'review' && canCloseTask(me, t) && (
+      {step && !pass && <span className="muted small">Chờ bước "{step.name}"</span>}
+      {t.status === 'review' && (pass || canCloseTask(me, t)) && (
         <>
-          <button type="button" className="btn sm primary" onClick={() => api.setTaskStatus(t.id, 'done')}>
-            <Check size={13} /> Nghiệm thu
-          </button>
+          {(pass || !step) && (
+            <button type="button" className="btn sm primary" title={pass ? `Duyệt ở bước "${step.name}"` : undefined} onClick={() => (pass ? api.passTask(t.id) : api.setTaskStatus(t.id, 'done'))}>
+              <Check size={13} /> {pass ? 'Duyệt' : 'Nghiệm thu'}
+            </button>
+          )}
+          {canStandInTask(state, me, t) && (
+            <button type="button" className="btn sm" title={`Duyệt thay bước "${step.name}"`} onClick={() => standIn(step, () => api.passTask(t.id))}>
+              <Check size={13} /> Duyệt thay
+            </button>
+          )}
           <button type="button" className="btn sm" onClick={() => setAct({ mode: 'return', task: t })}>
             <Undo2 size={13} /> Trả lại
           </button>

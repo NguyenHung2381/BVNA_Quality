@@ -5,8 +5,9 @@ import { PHASES, STANDARDS, fold } from '../data/catalog'
 import { docIssues, fmtDate, fmtDateTime, daysLeft, isOverdue } from '../lib/rules'
 import { missingDocs } from '../lib/roadmap'
 import { visibleCrits } from '../lib/view'
-import { MAX_FILE, openFile, putFile } from '../lib/files'
-import { fmtSize } from '../lib/report'
+import { openFile, putFile } from '../lib/files'
+import { flowOf } from '../lib/flow'
+import { fileAccept, fileBlock, fileHint } from '../lib/report'
 import { useReportFiles } from '../components/Report'
 import DataTable from '../components/DataTable'
 import TaskModal, { newTask } from '../components/TaskModal'
@@ -322,6 +323,7 @@ function Missing({ rows, phase, onDraft }) {
 // onSaved nhận mã văn bản vừa lưu
 export function DocModal({ doc, onClose, onSaved }) {
   const { state, api } = useStore()
+  const { uploads } = flowOf(state)
   const [d, setD] = useState(doc)
   const set = (k, v) => setD((x) => ({ ...x, [k]: v }))
   const files = useReportFiles()
@@ -333,7 +335,8 @@ export function DocModal({ doc, onClose, onSaved }) {
     onClose()
   }
   const attach = async ([f]) => {
-    if (f.size > MAX_FILE) return say(`Tệp lớn hơn ${fmtSize(MAX_FILE)}`)
+    const block = fileBlock(f, uploads)
+    if (block) return say(`${f.name} ${block}`)
     setBusy(true)
     try {
       const fileId = await putFile(f)
@@ -381,10 +384,10 @@ export function DocModal({ doc, onClose, onSaved }) {
                 </button>
               </span>
             )}
-            <button type="button" className="btn sm" disabled={busy} title={`Tối đa ${fmtSize(MAX_FILE)}`} onClick={() => input.current.click()}>
+            <button type="button" className="btn sm" disabled={busy} title={fileHint(uploads)} onClick={() => input.current.click()}>
               <Paperclip size={14} /> {busy ? 'Đang tải lên…' : d.file ? 'Đổi tệp' : 'Chọn tệp'}
             </button>
-            <FileInput ref={input} aria-label="Chọn tệp" onFiles={attach} />
+            <FileInput ref={input} accept={fileAccept(uploads)} aria-label="Chọn tệp" onFiles={attach} />
           </div>
         </div>
         <Field label="Hoặc đường dẫn" full>

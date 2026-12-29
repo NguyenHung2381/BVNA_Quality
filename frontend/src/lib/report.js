@@ -58,4 +58,26 @@ export function reportText(r, documents) {
     .join('\n')
 }
 
+// Các nhóm tệp chọn được ở Cấu hình quy trình (flow.uploads: { types: mã nhóm, max: MB }), giao diện và máy chủ dùng chung.
+// Không đưa vào đây tệp chạy được mã: HTML, SVG, Office có macro, tệp cài đặt.
+const OOXML = 'application/vnd.openxmlformats-officedocument.'
+export const FILE_GROUPS = {
+  pdf: { label: 'PDF', types: { pdf: 'application/pdf' } },
+  word: { label: 'Word', types: { doc: 'application/msword', docx: `${OOXML}wordprocessingml.document` } },
+  excel: { label: 'Excel', types: { xls: 'application/vnd.ms-excel', xlsx: `${OOXML}spreadsheetml.sheet` } },
+  ppt: { label: 'PowerPoint', types: { ppt: 'application/vnd.ms-powerpoint', pptx: `${OOXML}presentationml.presentation` } },
+  image: { label: 'ảnh', types: { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif' } },
+  text: { label: 'văn bản thuần', types: { txt: 'text/plain', csv: 'text/csv' } },
+  video: { label: 'video', types: { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' } },
+  zip: { label: 'tệp nén', types: { zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed' } },
+}
+export const MAX_UPLOAD = 50 // MB, mức cao nhất đặt được; server/app.js đọc tệp vào bộ nhớ nên không để cao hơn
+const allowed = (up) => new Map(up.types.flatMap((g) => Object.entries(FILE_GROUPS[g].types)))
+const groupNames = (up) => up.types.map((g) => FILE_GROUPS[g].label).join(', ')
+export const fileAccept = (up) => [...allowed(up).keys()].map((x) => `.${x}`).join()
+export const fileHint = (up) => `Nhận ${groupNames(up)}; mỗi tệp tối đa ${up.max} MB`
+// Loại nội dung theo đuôi tên tệp, không có nếu không được nhận
+export const fileType = (name, up) => allowed(up).get(name.match(/\.([^.]+)$/)?.[1].toLowerCase())
+// Lý do không nhận tệp, hoặc null
+export const fileBlock = (f, up) => (!fileType(f.name, up) ? `không thuộc loại được nhận (${groupNames(up)})` : f.size > up.max * 1048576 ? `lớn hơn ${up.max} MB` : null)
 export const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)

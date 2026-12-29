@@ -6,6 +6,7 @@ import { allWork, funnel, FUNNEL, unitRanking, escalations, ESC_LEVEL, WORK } fr
 import { RESULTS, fmtDate, pct, todayISO } from '../lib/rules'
 import { downloadExcel } from '../lib/export'
 import { exportUnit } from '../lib/unitReport'
+import { flowOf } from '../lib/flow'
 import DataTable from '../components/DataTable'
 import { Tabs, Progress as Bar, SearchBox, Options, PageHead, Select } from '../components/ui'
 import { WorkBadge } from '../components/Work'
@@ -159,7 +160,7 @@ export default function ProgressPage({ query }) {
         <>
           <div className="filters card">
             <span className="muted small">
-              Quy tắc: quá hạn 1–7 ngày báo trưởng khoa; 8–14 ngày báo Phòng QLCL; trên 14 ngày báo lãnh đạo chỉ đạo tiêu chuẩn. Vướng mắc báo thẳng QLCL.
+              Quy tắc: mới quá hạn báo trưởng khoa; trên {flowOf(state).days.escAdmin} ngày báo Phòng QLCL; trên {flowOf(state).days.escLeader} ngày báo lãnh đạo chỉ đạo tiêu chuẩn. Vướng mắc báo thẳng QLCL.
             </span>
             <span className="grow" />
             <div className="seg-ctl">

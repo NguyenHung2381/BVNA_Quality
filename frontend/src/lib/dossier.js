@@ -1,6 +1,8 @@
-// Hồ sơ tự đánh giá: mỗi tiêu chuẩn trong một kỳ có một hồ sơ, đơn vị gửi → thẩm định → trình duyệt → quyết định khắc phục → phê duyệt.
+// Hồ sơ tự đánh giá: mỗi tiêu chuẩn trong một kỳ có một hồ sơ, đơn vị gửi → thẩm định → các bước duyệt → quyết định khắc phục → phê duyệt.
+// Có thẩm định hay không, mấy bước duyệt, ai duyệt: theo cấu hình ở lib/flow.js.
 // Giao diện và máy chủ (server/policy.js) dùng chung nên không import React ở đây.
 import { STANDARDS, STD_BY_CODE, critKey } from '../data/catalog.js'
+import { DEFAULT_FLOW, flowOf, isApprover, lastStep, nextStep, stepOf } from './flow.js'
 import { assignmentOf, canManageScope, canReview } from './perm.js'
 import { respOf } from './resp.js'
 import { SAMPLE_MIN, critsOf, hasBasis, isScoring, passBlock, riskOf } from './rules.js'
@@ -20,6 +22,12 @@ export const DOSSIER = {
 export const dossierKey = (round, code) => `${round}/${code}`
 export const dossierOf = (state, code, round = state.activeRoundId) => state.dossiers?.[dossierKey(round, code)]
 const assessOf = (state, code, round) => critsOf(STD_BY_CODE[code], state.overrides, round).map((c) => [c, state.assessments[round]?.[critKey(code, c.no)]])
+
+// Trạng thái hiện cho người dùng: có nhiều bước duyệt thì ghi rõ đang chờ bước nào
+export function dossierLabel(state, code) {
+  const status = dossierStatus(state, code)
+  return status === 'pending' && flowOf(state).steps.length > 1 ? `Chờ: ${stepOf(state, dossierOf(state, code)).name}` : DOSSIER[status].label
+}
 
 export function dossierStatus(state, code, round = state.activeRoundId) {
   const d = dossierOf(state, code, round)
@@ -49,7 +57,7 @@ export function sendable(state, u, code, round = state.activeRoundId) {
 }
 export const hasParts = (d) => d?.status === 'partial' && Object.keys(d.parts).length > 0
 // Việc trong khoa chưa khép lại thì chưa gửi hồ sơ
-const UNIT_OPEN = { review: 'Minh chứng chờ trưởng khoa duyệt', returned: 'Đầu mối đang bổ sung theo yêu cầu trả lại' }
+const UNIT_OPEN = { review: 'Minh chứng chờ khoa duyệt', returned: 'Đầu mối đang bổ sung theo yêu cầu trả lại' }
 function critMissing(a, documents, w) {
   if (!a?.result) return 'Chưa có kết quả'
   if (a.result === 'khongdat') return !a.gap?.trim() ? 'Chưa mô tả khoảng trống' : !riskOf(a.freq, a.impact) ? 'Chưa đánh giá nguy cơ' : null
@@ -61,7 +69,7 @@ function critMissing(a, documents, w) {
   return passBlock(a, documents)?.text || (hasBasis(a, w) ? null : 'Chưa ghi bằng chứng')
 }
 
-// Quyết định khắc phục của Ban Giám đốc sau thẩm định: dossier.fixes = { [số tiêu chí]: true (khắc phục) | false (chưa khắc phục) }
+// Quyết định khắc phục ở bước duyệt cuối: dossier.fixes = { [số tiêu chí]: true (khắc phục) | false (chưa khắc phục) }
 export const failedOf = (state, code, round = state.activeRoundId) => assessOf(state, code, round).flatMap(([c, a]) => (a?.result === 'khongdat' ? [c.no] : []))
 export const isAppraised = (d) => ['pending', 'approved'].includes(d?.status)
 export const undecided = (state, code, round = state.activeRoundId) => failedOf(state, code, round).filter((no) => dossierOf(state, code, round)?.fixes?.[no] == null)
@@ -72,17 +80,18 @@ export const withoutTask = (state, code, nos) => {
   return nos.filter((no) => !state.tasks.some((t) => t.standardCode === code && t.criteria?.includes(no) && (t.status !== 'done' || t.doneAt > sent)))
 }
 export const undecidedBlock = (state, code, round) => {
-  const n = undecided(state, code, round).length
-  return n ? `Còn ${n} tiêu chí Không đạt chờ Ban Giám đốc quyết định khắc phục` : null
+  const n = flowOf(state).fix ? undecided(state, code, round).length : 0
+  return n ? `Còn ${n} tiêu chí Không đạt chờ quyết định khắc phục` : null
 }
 
 const STEPS = {
-  submit: { from: [undefined, 'returned', 'partial'], to: 'submitted' },
+  submit: { from: [undefined, 'returned', 'partial'], to: 'submitted' }, // bỏ bước thẩm định thì sang thẳng pending
   send: { from: [undefined, 'returned', 'partial'], to: 'partial' }, // gửi trước một số tiêu chí
   bounce: { from: ['partial'], to: 'partial' }, // trả lại tiêu chí đã gửi trước
   start: { from: ['submitted'], to: 'reviewing' },
   return: { from: ['submitted', 'reviewing', 'pending'], to: 'returned' },
   accept: { from: ['reviewing'], to: 'pending' },
+  pass: { from: ['pending'], to: 'pending' }, // duyệt ở bước chưa phải bước cuối
   approve: { from: ['pending'], to: 'approved' },
   reopen: { from: ['approved'], to: 'returned' },
 }
@@ -96,26 +105,43 @@ export const isAuthor = (state, u, code, round = state.activeRoundId) =>
     return [a?.updatedBy, w?.submittedBy, w?.approvedBy].includes(u.id)
   })
 
+// Các bước hồ sơ đi qua: phần đã xong lấy theo lịch sử lần gửi gần nhất để đổi cấu hình không làm sai, phần còn lại theo cấu hình hiện hành.
+// sign: dòng lịch sử đã duyệt bước đó
+export function pathOf(state, code) {
+  const d = dossierOf(state, code)
+  const { review, steps } = flowOf(state)
+  const round = d?.history.slice(d.history.findLastIndex((h) => h.version) + 1) || []
+  const signed = round.filter((h) => ['pass', 'approved'].includes(h.status))
+  return {
+    review: ['pending', 'approved'].includes(d?.status) ? round.some((h) => h.status === 'pending') : review,
+    // hồ sơ duyệt từ trước khi có cấu hình không ghi tên bước
+    steps: d?.status === 'approved' && signed.length ? signed.map((h) => ({ name: h.name || DEFAULT_FLOW.steps[0].name, sign: h })) : steps.map((s) => ({ ...s, sign: signed.findLast((h) => h.step === s.id) })),
+  }
+}
+
 // Các thao tác người này được làm với hồ sơ
 export function dossierActions(state, u, code, round = state.activeRoundId) {
   if (!isScoring(state.rounds.find((r) => r.id === round))) return []
   const d = dossierOf(state, code, round)
   const author = isAuthor(state, u, code, round)
   const reviewer = !author && (d?.reviewerId ? d.reviewerId === u.id : canReview(u))
-  const boss = !author && u.role === 'leader' && d?.reviewerId !== u.id
+  const boss = !author && d?.reviewerId !== u.id && isApprover(d?.status === 'pending' ? stepOf(state, d) : lastStep(state), u)
+  const final = d?.status !== 'pending' || !nextStep(state, d)
+  const flow = flowOf(state)
   const can = {
     submit: canManageScope(u, assignmentOf(state, code).lead) && assignmentOf(state, code, round).applicable,
-    send: STEPS.send.from.includes(d?.status) && sendable(state, u, code, round).length > 0,
+    send: flow.review && flow.partial && STEPS.send.from.includes(d?.status) && sendable(state, u, code, round).length > 0,
     bounce: reviewer && hasParts(d),
     start: reviewer,
     return: d?.status === 'pending' ? boss : reviewer,
     accept: reviewer,
-    approve: boss,
+    pass: boss && !final,
+    approve: boss && final,
     reopen: boss,
   }
   const out = Object.keys(STEPS).filter((k) => can[k] && STEPS[k].from.includes(d?.status))
   if (canReview(u) && (['submitted', 'reviewing'].includes(d?.status) || hasParts(d))) out.push('assign')
-  if (boss && isAppraised(d) && failedOf(state, code, round).length) out.unshift('fix')
+  if (boss && final && isAppraised(d) && failedOf(state, code, round).length) out.unshift('fix')
   return out
 }
 
@@ -143,11 +169,14 @@ export function dossierBlock(state, code, action, { note, issues, reviewerId, fi
   }
   if (action === 'approve' && undecidedBlock(state, code, round)) return undecidedBlock(state, code, round)
   if (['approve', 'reopen'].includes(action) && !note?.trim()) return 'Cần ghi căn cứ quyết định'
-  if (action === 'assign') {
-    const p = state.people.find((x) => x.id === reviewerId)
+  if (action === 'assign' || action === 'start') {
+    const p = state.people.find((x) => x.id === (reviewerId || by))
     if (!p) return 'Cần chọn thẩm định viên'
-    if (p.role === 'leader') return 'Lãnh đạo phê duyệt nên không thẩm định'
-    if (isAuthor(state, p, code, round)) return 'Người đã nhập kết quả hoặc gửi hồ sơ không được thẩm định'
+    if (action === 'assign' && p.role === 'leader') return 'Lãnh đạo phê duyệt nên không thẩm định'
+    if (action === 'assign' && isAuthor(state, p, code, round)) return 'Người đã nhập kết quả hoặc gửi hồ sơ không được thẩm định'
+    // thẩm định rồi thì không duyệt được nữa
+    const only = flowOf(state).steps.find((s) => !state.people.some((x) => x.id !== p.id && isApprover(s, x)))
+    if (only) return `${p.name} là người duyệt duy nhất ở bước "${only.name}" nên không thẩm định`
   }
   return null
 }
@@ -157,9 +186,13 @@ export function applyDossier(state, u, code, action, { note = '', issues = [], r
   const d = dossierOf(state, code, round) || {}
   if (action === 'assign') return { ...d, reviewerId, reviewDue: reviewDue || '', history: [...d.history, { at, by: u.id, status: 'assign', to: reviewerId }] }
   if (action === 'fix') return { ...d, fixes, history: [...d.history, { at, by: u.id, status: 'fix', fixes, ...(note.trim() && { note: note.trim() }) }] }
-  const status = STEPS[action].to
-  const next = { ...d, status }
-  const h = { at, by: u.id, status: action === 'bounce' ? action : status, ...(note.trim() && { note: note.trim() }), ...(issues.length && { issues }) }
+  const { review, steps } = flowOf(state)
+  const status = action === 'submit' && !review ? 'pending' : STEPS[action].to
+  const { step: _, ...rest } = d
+  const next = { ...rest, status, ...(status === 'pending' && { step: (action === 'pass' ? nextStep(state, d) : steps[0]).id }) }
+  // ghi cả tên bước để sau này đổi cấu hình lịch sử vẫn đúng
+  const signed = ['pass', 'approve'].includes(action) && stepOf(state, d)
+  const h = { at, by: u.id, status: ['bounce', 'pass'].includes(action) ? action : status, ...(signed && { step: signed.id, name: signed.name }), ...(note.trim() && { note: note.trim() }), ...(issues.length && { issues }) }
   if (action === 'submit') {
     delete next.fixes // kết quả gửi lại có thể đã đổi nên phải quyết định lại
     Object.assign(next, { version: (d.version || 0) + 1, submittedBy: u.id, submittedAt: at })
@@ -210,8 +243,9 @@ export function spreadReviews(state, codes, reviewerIds, round = state.activeRou
 export function actionOf(old, next) {
   if (old?.status === next.status) {
     const last = next.history?.at?.(-1)?.status
-    return last === 'partial' ? 'send' : ['fix', 'bounce'].includes(last) ? last : 'assign'
+    return last === 'partial' ? 'send' : ['fix', 'bounce', 'pass'].includes(last) ? last : 'assign'
   }
+  if (next.status === 'pending' && STEPS.submit.from.includes(old?.status)) return 'submit'
   return Object.keys(STEPS).find((k) => STEPS[k].to === next.status && STEPS[k].from.includes(old?.status)) || null
 }
 

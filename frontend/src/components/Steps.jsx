@@ -1,8 +1,21 @@
 // Nhiệm vụ cụ thể trong một công việc: người giao ghi nội dung, mục tiêu, hạn; người làm đánh dấu từng nhiệm vụ
 import { Plus, X } from 'lucide-react'
-import { DateInput } from './ui'
+import { DateInput, ask } from './ui'
 import { uid } from '../store'
 import { fmtDate, todayISO } from '../lib/rules'
+
+// Bước duyệt trong khoa đang chờ (workStep, taskStep ở lib/perm.js)
+export const StepNote = ({ step }) =>
+  step ? (
+    <div className="callout small">
+      Đang chờ bước <b>{step.name}</b>: {step.who.map((p) => p.name).join(', ')}
+      {step.who.length > 1 && ' (một người duyệt là đủ)'}.
+    </div>
+  ) : null
+
+// Trưởng khoa duyệt thay bước đang chờ: hỏi lại rồi mới làm
+export const standIn = async (step, pass) =>
+  (await ask('Duyệt thay', `Duyệt thay ${step.who.map((p) => p.name).join(', ')} ở bước "${step.name}"? Lịch sử ghi rõ bạn duyệt thay.`, { yes: 'Duyệt thay' })) && pass()
 
 export const newStep = (by, patch) => ({ id: uid('c'), text: '', goal: '', due: '', done: false, by, ...patch })
 

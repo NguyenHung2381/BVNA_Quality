@@ -1,8 +1,10 @@
 // Ai xem được gì. Máy chủ lọc dữ liệu trước khi gửi (viewOf); giao diện dùng cùng quy tắc để ẩn trang và tiêu chuẩn.
 // Bảng phân công (overrides, resp), danh sách đơn vị và họ tên nhân sự luôn gửi đủ: thiếu thì khoa tính sai ai đang chủ trì.
-import { DEFAULT_ASSIGN, STANDARDS, STD_BY_CODE } from '../data/catalog.js'
+import { DEFAULT_ASSIGN, STANDARDS, STD_BY_CODE, critKey } from '../data/catalog.js'
+import { isAppraised } from './dossier.js'
+import { flowOf } from './flow.js'
 import { splitAssessment } from './records.js'
-import { canManageAll, canManageOrg, canReview, canSetLead, canViewAll } from './perm.js'
+import { canManageAll, canManageOrg, canReview, canSetLead, canViewAll, reviewsWork } from './perm.js'
 import { remindersOf } from './remind.js'
 import { allCriteriaResp, parseKey } from './resp.js'
 import { critsOf } from './rules.js'
@@ -26,8 +28,9 @@ const ownSupport = (u, q) => q.fromUnit === u.unitId || q.toUnit === u.unitId ||
 
 // Tiêu chí người này được xem trong kỳ đang chọn: Map mã tiêu chuẩn → Set số tiêu chí, rỗng nếu không tiêu chí nào áp dụng.
 // Trưởng đơn vị: phần đơn vị chủ trì, phối hợp, có việc hoặc yêu cầu hỗ trợ; chủ trì cả tiêu chuẩn thì thấy đủ để gửi hồ sơ.
-// Tổ trưởng, thành viên: chỉ phần giao cho chính mình (đầu mối, phụ trách khắc phục, công việc, hỗ trợ).
-// Thẩm định viên thấy cả tiêu chuẩn được phân công.
+// Tổ trưởng, thành viên: chỉ phần giao cho chính mình (đầu mối, phụ trách khắc phục, công việc, hỗ trợ) và phần đang chờ mình duyệt trong khoa.
+// Thẩm định viên thấy cả tiêu chuẩn được phân công; người duyệt chọn đích danh thấy mọi hồ sơ đã trình duyệt.
+const namedApprover = (state, u) => flowOf(state).steps.some((s) => s.people.includes(u.id))
 export function visibleCrits(state, u) {
   const out = new Map()
   // nos trống: giao cả tiêu chuẩn
@@ -43,10 +46,11 @@ export function visibleCrits(state, u) {
   }
   const head = u.role === 'manager'
   if (head) for (const { code } of STANDARDS) if ({ ...DEFAULT_ASSIGN[code], ...state.overrides[code] }.lead === u.unitId) add(code)
-  for (const c of allCriteriaResp(state)) if (c.focal === u.id || (head && (c.lead === u.unitId || c.support.includes(u.unitId)))) add(c.code, [c.no])
+  for (const c of allCriteriaResp(state)) if (c.focal === u.id || (head && (c.lead === u.unitId || c.support.includes(u.unitId))) || reviewsWork(state, u, c, state.work?.[critKey(c.code, c.no)])) add(c.code, [c.no])
   for (const map of Object.values(state.assessments))
     for (const [key, a] of Object.entries(map)) if (a.ownerId === u.id) add(parseKey(key).code, [parseKey(key).no])
-  for (const [key, d] of Object.entries(state.dossiers)) if (d.reviewerId === u.id) add(splitAssessment(key)[1])
+  const approver = namedApprover(state, u)
+  for (const [key, d] of Object.entries(state.dossiers)) if (d.reviewerId === u.id || (approver && isAppraised(d))) add(splitAssessment(key)[1])
   for (const q of state.support) if (head ? ownSupport(u, q) : [q.assigneeId, q.createdBy].includes(u.id)) add(q.code, q.nos)
   const tasks = head ? ownTasks(state, u) : state.tasks.filter((t) => [t.assigneeId, t.trackerId, t.ownerId, t.createdBy].includes(u.id) || t.collaborators?.includes(u.id))
   for (const t of tasks) add(t.standardCode, t.criteria)
@@ -99,13 +103,14 @@ const PAGES = {
   '/history': canViewAll,
   '/roadmap': canViewAll,
   '/system': canManageAll,
+  '/flow': canManageAll,
   '/rounds': canManageAll,
   '/scope': canSetLead,
   '/criteria': canSetLead,
   '/assign': (u) => canSetLead(u) || u.role === 'manager',
   '/units': (u) => canManageOrg(u) || u.role === 'manager',
   '/people': (u) => canManageOrg(u) || u.role === 'manager',
-  '/review': (u, state) => canReview(u) || canManageAll(u) || u.role === 'manager' || Object.values(state.dossiers).some((d) => d.reviewerId === u.id),
+  '/review': (u, state) => canReview(u) || canManageAll(u) || u.role === 'manager' || namedApprover(state, u) || Object.values(state.dossiers).some((d) => d.reviewerId === u.id),
   '/risks': lead('manager', 'teamlead'),
   '/capa': lead('manager', 'teamlead'),
   '/standards': staff,

@@ -98,6 +98,28 @@ docker compose build
 docker compose up -d --wait --wait-timeout 180 || { docker compose logs --tail 40; die 'chưa khởi động được, xem nhật ký ở trên'; }
 docker compose exec -T web wget -qO- http://127.0.0.1:8080/api/health
 
+step 'Sao lưu hằng đêm'
+cat > /etc/systemd/system/bvna-backup.service <<EOF
+[Unit]
+Description=Sao lưu cơ sở dữ liệu BVNA Quality
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash "$PWD/backup.sh" hang-ngay 14
+EOF
+cat > /etc/systemd/system/bvna-backup.timer <<EOF
+[Timer]
+OnCalendar=*-*-* 01:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now bvna-backup.timer
+systemctl start bvna-backup || die 'sao lưu thử không được, xem: journalctl -u bvna-backup'
+ls -t backup/hang-ngay-*.dump | head -n 1
+
 step 'Deploy tự động'
 if [ -d .git ]; then
   cat > /etc/systemd/system/bvna-deploy.service <<EOF
@@ -132,5 +154,5 @@ Xong. Địa chỉ: http://$(hostname -I | awk '{ print $1 }'):$(docker compose 
 Đăng nhập: admin, mật khẩu là ADMIN_PASSWORD trong server/.env (chỉ đúng nếu cơ sở dữ liệu lúc đầu còn trống).
 Cổng web do Docker mở nên ufw không chặn. Muốn chỉ máy này hoặc proxy trên máy này gọi được:
   ghi FRONTEND_BIND=127.0.0.1:8083 vào .env cạnh compose.yaml rồi chạy lại script.
-Chưa có lịch sao lưu: đặt pg_dump hằng ngày cho cơ sở dữ liệu bvna_quality.
+Sao lưu 01:30 mỗi đêm vào $PWD/backup, giữ 14 bản. Bản này nằm cùng máy: chép thêm sang máy khác để phòng hỏng ổ đĩa.
 EOF

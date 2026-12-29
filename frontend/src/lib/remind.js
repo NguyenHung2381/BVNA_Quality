@@ -2,16 +2,17 @@
 // Danh sách tính từ dữ liệu gốc nên việc đã xong tự mất. Mã sự kiện gồm cả hạn (hoặc lần trả): dời hạn hay trả lại lần nữa thì nhắc lại.
 import { STANDARDS } from '../data/catalog.js'
 import { dossierOf } from './dossier.js'
+import { flowOf } from './flow.js'
 import { assignmentOf, canManageAll } from './perm.js'
 import { ackDue, leadScopes, respProgress, respTodo } from './resp.js'
 import { daysLeft } from './rules.js'
 import { checkRows, checkStats } from './unitCheck.js'
 
 export const REMIND_KIND = { milestone: 'Mốc kế hoạch', assign: 'Phân công', check: 'Khoa tự đánh giá', dossier: 'Hồ sơ', task: 'Công việc', support: 'Hỗ trợ', doc: 'Văn bản' }
-// Nhắc trước hạn bao nhiêu ngày
-const AHEAD = { milestone: 30, round: 14, review: 3, task: 7, support: 7, doc: 30, ack: 1 }
 
 export function remindersOf(state) {
+  // nhắc trước hạn bao nhiêu ngày; hạn nhận phân công chỉ có vài ngày nên luôn nhắc trước 1 ngày
+  const AHEAD = { ...flowOf(state).days, ack: 1 }
   const out = []
   const push = (key, kind, title, { person, unit, unsent }, due, to) => out.push({ key, unsent, kind, title, person, unit, due, days: daysLeft(due), to, handled: state.reminders?.[key] })
   const near = (due, ahead) => !!due && daysLeft(due) <= ahead

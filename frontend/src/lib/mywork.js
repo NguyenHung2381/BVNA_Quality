@@ -1,8 +1,9 @@
 // Việc của tôi: gộp nhiệm vụ, mục tiêu làm đầu mối, yêu cầu hỗ trợ, hồ sơ và các quyết định đang chờ thành một danh sách, xếp theo "đang đến lượt ai"
 // todo: tôi phải làm · approve: chờ tôi duyệt · track: người khác đang làm, tôi theo dõi · sent: tôi đã nộp, chờ duyệt · done
-import { assignmentOf, canApproveWork, canConfirmEffect, canHandleSupport, canManageAll, canSetLead } from './perm.js'
+import { assignmentOf, canApproveWork, canConfirmEffect, canHandleSupport, canManageAll, canPassTask, canPassWork, canSetLead, taskStep } from './perm.js'
 import { STANDARDS, fold } from '../data/catalog.js'
 import { dossierActions, dossierOf, dossierStatus, lastIssues, missingOf, undecided } from './dossier.js'
+import { stepOf } from './flow.js'
 import { ackDue, leadScopes, needsAck, supportScopes } from './resp.js'
 import { HEAD_ROLES, childrenOf, descendantsOf, flowStats } from './taskflow.js'
 import { WORK, supportOverdue, workDone } from './work.js'
@@ -18,13 +19,13 @@ export const TABS = [
 ]
 export const KINDS = { task: 'Nhiệm vụ', crit: 'Mục tiêu', support: 'Hỗ trợ', step: 'Hồ sơ, xác nhận' }
 
-function taskTab(me, t, kids) {
+function taskTab(state, me, t, kids) {
   const mine = t.assigneeId === me.id
   const joined = mine || t.collaborators?.includes(me.id)
   if (t.status === 'done') return joined ? 'done' : null
   if (t.status === 'review') {
     const accept = t.createdBy === me.id || (!mine && (t.ownerId ? t.ownerId === me.id : me.role === 'manager' && t.unitId === me.unitId))
-    if (accept) return 'approve'
+    if (canPassTask(state, me, t) || (accept && !taskStep(state, t))) return 'approve'
     if (joined) return 'sent'
   } else {
     if (mine) return kids.some((k) => k.status !== 'done') ? 'track' : 'todo'
@@ -34,8 +35,9 @@ function taskTab(me, t, kids) {
   return !t.parentId && (t.trackerId === me.id || t.createdBy === me.id) ? 'track' : null
 }
 
-function critTab(me, c) {
-  if (HEAD_ROLES.includes(me.role) && c.lead === me.unitId && c.status === 'review' && canApproveWork(me, c, c.w)) return 'approve'
+function critTab(state, me, c) {
+  if (c.status === 'review' && canPassWork(state, me, c, c.w)) return 'approve'
+  if (HEAD_ROLES.includes(me.role) && c.lead === me.unitId && c.status === 'review' && canApproveWork(state, me, c, c.w)) return 'approve'
   if (c.focal !== me.id || c.status === 'unacked') return null
   if (c.status === 'final') return 'done'
   return c.status === 'review' || workDone(c.status) ? 'sent' : 'todo'
@@ -46,6 +48,7 @@ function dossierStep(state, me, code, round) {
   const d = dossierOf(state, code)
   const can = dossierActions(state, me, code)
   if (can.includes('fix') && undecided(state, code).length) return ['approve', 'Quyết định khắc phục', 'Quyết định']
+  if (can.includes('pass')) return ['approve', `${stepOf(state, d).name}: duyệt hồ sơ`, 'Duyệt']
   if (can.includes('approve')) return ['approve', 'Phê duyệt hồ sơ', 'Phê duyệt']
   if (d?.reviewerId === me.id && (can.includes('start') || can.includes('accept'))) return ['approve', 'Thẩm định hồ sơ', 'Thẩm định', d.reviewDue]
   if (d?.reviewerId === me.id && can.includes('bounce')) return ['approve', 'Thẩm định các tiêu chí đã gửi trước của hồ sơ', 'Thẩm định', d.reviewDue]
@@ -113,7 +116,7 @@ export function myWork(state, me, list) {
   for (const t of state.tasks) {
     if (t.supportId && viaSupport.has(t.supportId) && t.assigneeId === me.id && t.status !== 'done') continue
     const kids = childrenOf(state.tasks, t.id)
-    const tab = taskTab(me, t, kids)
+    const tab = taskTab(state, me, t, kids)
     if (!tab) continue
     const lateKids = descendantsOf(state.tasks, t.id).filter(isOverdue).length
     add({
@@ -134,7 +137,7 @@ export function myWork(state, me, list) {
     })
   }
   for (const c of list) {
-    const tab = c.applicable && critTab(me, c)
+    const tab = c.applicable && critTab(state, me, c)
     if (!tab) continue
     add({
       key: c.key,

@@ -8,6 +8,7 @@
 // - Khoa hỗ trợ nhận / từ chối: supportAck { [mã khoa]: { status: 'accepted' | 'rejected', note, by, at } }, ghi ở cấp nơi khoa đó được thêm, không ảnh hưởng khoa chủ trì
 // - Yêu cầu của QLCL (note: việc cần làm, proof: minh chứng cần có, due: hạn): từng mục lấy ở cấp gần tiêu chí nhất. Hạn cả tiêu chuẩn ghi ở overrides[mã].due
 import { DEFAULT_ASSIGN, SCOPE_CODES, STANDARDS, STD_BY_CODE } from '../data/catalog.js'
+import { flowOf } from './flow.js'
 import { addWorkdays, critOf, critsOf, scopeOf } from './rules.js'
 
 export const levelKey = (code, level) => `${code}@${level}`
@@ -33,17 +34,21 @@ export const ACK = {
   kept: { label: 'QLCL giữ nguyên, chờ nhận', cls: 's-overdue' },
 }
 
-// Khoa có 3 ngày làm việc để nhận hoặc trả lại, tính từ lúc QLCL gửi (hoặc giữ nguyên). s: { ack, sent }
-export const ACK_DAYS = 3
+// Khoa có vài ngày làm việc (flow.days.ack) để nhận hoặc trả lại, tính từ lúc QLCL gửi (hoặc giữ nguyên). s: { ack, sent, ackDays }
 export const isUnsent = (s) => !s.ack && !s.sent
 export const needsAck = (s) => s.ack?.status === 'kept' || (!s.ack && !!s.sent)
-export const ackDue = (s) => (needsAck(s) ? addWorkdays((s.ack || s.sent).at, ACK_DAYS) : null)
+export const ackDue = (s) => (needsAck(s) ? addWorkdays((s.ack || s.sent).at, s.ackDays) : null)
+// Cấu hình không bắt khoa bấm nhận thì QLCL gửi (hoặc giữ nguyên) là coi như khoa đã nhận; khoa vẫn trả lại được
+function ackOf(state, r) {
+  const waiting = r?.ack?.status === 'kept' ? r.ack : !r?.ack && r?.sent
+  return waiting && !flowOf(state).ack ? { ...waiting, status: 'accepted' } : r?.ack || null
+}
 
 // Bản ghi đã gộp của 1 tiêu chuẩn (lead/coop/leader lấy từ Phụ lục 1 + chỉnh sửa)
 function stdBase(state, code) {
   const a = { ...DEFAULT_ASSIGN[code], ...(state.overrides?.[code] || {}) }
   const r = state.resp?.[code] || {}
-  return { lead: a.lead || null, support: a.coop || [], focal: r.focal || null, ack: r.ack || null, sent: r.sent || null }
+  return { lead: a.lead || null, support: a.coop || [], focal: r.focal || null, ack: ackOf(state, r), sent: r.sent || null }
 }
 
 // Lãnh đạo chỉ đạo ghi theo tiêu chuẩn; người đã xóa hoặc thôi làm lãnh đạo thì coi như chưa có
@@ -85,7 +90,8 @@ export function resolveResp(state, code, level, no) {
   out.support = [...new Set(out.support)].filter((u) => u && u !== out.lead)
   const own = no != null && R[critRespKey(code, no)]
   out.ackKey = own?.ack && !own.lead && own.ack.lead === out.lead ? critRespKey(code, no) : out.leadKey
-  out.ack = R[out.ackKey]?.ack || null
+  out.ack = ackOf(state, R[out.ackKey])
+  out.ackDays = flowOf(state).days.ack
   out.sent = R[out.leadKey]?.sent || null
   out.ackStatus = out.ack?.status || 'none'
   return out
@@ -125,17 +131,18 @@ const applies = (state, round, p) => critsOf(STD_BY_CODE[p.code], state.override
 // Các phạm vi có ghi khoa chủ trì tường minh (cần khoa đó xác nhận) và các tiêu chí khoa trả lại riêng; tiêu chuẩn, tiêu chí không áp dụng trong kỳ thì khỏi xác nhận
 export function leadScopes(state, round = state.activeRoundId) {
   const out = []
+  const ackDays = flowOf(state).days.ack
   for (const s of STANDARDS) {
     if (!applies(state, round, parseKey(s.code))) continue
     const b = stdBase(state, s.code)
-    if (b.lead) out.push({ key: s.code, scope: 'std', code: s.code, lead: b.lead, ack: b.ack, sent: b.sent })
+    if (b.lead) out.push({ key: s.code, scope: 'std', code: s.code, lead: b.lead, ack: b.ack, sent: b.sent, ackDays })
   }
   for (const [key, r] of Object.entries(state.resp || {})) {
     if (!key.match(/[@#]/)) continue
     const p = parseKey(key)
     if (!r.lead && (!['transfer', 'kept'].includes(r.ack?.status) || respAt(state, key).ackKey !== key)) continue
     if (!applies(state, round, p)) continue
-    out.push({ key, ...p, lead: r.lead || r.ack.lead, ack: r.ack || null, sent: r.sent || null })
+    out.push({ key, ...p, lead: r.lead || r.ack.lead, ack: ackOf(state, r), sent: r.sent || null, ackDays })
   }
   return out
 }

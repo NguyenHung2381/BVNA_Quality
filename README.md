@@ -48,7 +48,32 @@ docker compose exec -T api node import-people.js /dev/stdin < danh-sach-nguoi-du
 
 Máy khác trong mạng mở `http://<IP máy này>:8083`. Muốn chỉ máy này mở được, tạo tệp `.env` cạnh `compose.yaml`, ghi `FRONTEND_BIND=127.0.0.1:8083`.
 
-Sao lưu định kỳ bằng `pg_dump` cơ sở dữ liệu `bvna_quality` (gồm cả tệp minh chứng).
+### Bắt đầu chạy thật
+
+1. Vào **Hệ thống → Xóa dữ liệu chạy thử**: bỏ kết quả chấm, minh chứng, hồ sơ, công việc, văn bản, số liệu, báo cáo, nhật ký; giữ nhân sự, tài khoản, đơn vị, phân công, bộ tiêu chí, kỳ đánh giá, lộ trình. Trình duyệt tải bản sao lưu về trước khi xóa. Kỳ tạo để thử thì xóa riêng ở Kỳ đánh giá. Mục này ẩn khi đã có kỳ được chốt.
+2. Ở **Tài khoản**, đặt vai trò và cấp tài khoản cho ít nhất một người Ban Giám đốc (mặc định chỉ vai trò này phê duyệt được hồ sơ), hai người Phòng QLCL (người làm không tự thẩm định), rồi trưởng các đơn vị.
+3. Kiểm tra sao lưu hằng đêm đang chạy (mục dưới).
+
+Người nghỉ việc: bấm **Thu hồi tài khoản**, người đó bị đăng xuất ngay, tên trong lịch sử giữ nguyên. Người đã có thao tác thì không xóa được.
+
+### Sao lưu, khôi phục
+
+`setup.sh` cài lịch `bvna-backup.timer`: 01:30 mỗi đêm sao lưu cơ sở dữ liệu (gồm cả tệp minh chứng) vào `backup/hang-ngay-*.dump`, giữ 14 bản. Máy chủ đã cài từ trước thì chạy lại `sudo bash setup.sh` một lần để có lịch này. Bản sao lưu nằm cùng máy, nên chép thêm sang máy khác.
+
+```bash
+sudo systemctl start bvna-backup   # sao lưu ngay
+journalctl -u bvna-backup -n 20    # nhật ký
+```
+
+Khôi phục **thay thế** toàn bộ dữ liệu đang có (đổi tên tệp và cổng PostgreSQL cho đúng):
+
+```bash
+docker compose stop api
+sudo sh -c 'runuser -u postgres -- pg_restore -p 5432 -d bvna_quality --clean --if-exists --single-transaction < backup/hang-ngay-20270101-013000.dump'
+docker compose start api
+```
+
+Trên Windows không có lịch này, tự đặt `pg_dump -Fc bvna_quality` bằng Task Scheduler.
 
 ### Cài một lệnh trên Ubuntu
 
@@ -60,7 +85,7 @@ sudo bash setup.sh
 
 `setup.sh` cài Docker và PostgreSQL 18 nếu máy chưa có, tạo cơ sở dữ liệu và `server/.env` (mật khẩu sinh ngẫu nhiên), cho container kết nối PostgreSQL, dựng và khởi động. Đăng nhập bằng `admin`, mật khẩu là `ADMIN_PASSWORD` trong `server/.env`. Chạy lại được nhiều lần; dữ liệu và mật khẩu giữ nguyên. Máy đã có PostgreSQL thì dùng luôn bản đó, và hỏi trước nếu phải khởi động lại nó.
 
-Script không đặt lịch sao lưu, HTTPS và tường lửa cho cổng 8083. Máy chung với RMS vẫn phải làm bước 1 và bước 6–8 dưới đây; script thay cho bước 2–5.
+Script đặt luôn lịch sao lưu hằng đêm, nhưng không đặt HTTPS và tường lửa cho cổng 8083. Máy chung với RMS vẫn phải làm bước 1, 6 và 7 dưới đây; script thay cho bước 2–5 và 8.
 
 ### Deploy tự động
 
@@ -130,7 +155,7 @@ sudo systemctl reload rms-firewall-ports
 Không có `/etc/rms/docker-ports.conf` nghĩa là máy chủ chưa bật tường lửa này: 8083 đang mở cho cả mạng, cần chặn bằng cách khác. Chạy lại `setup-server.sh` (bước `ports`) hoặc `firewall-ports.sh apply --allow` của RMS sẽ ghi đè danh sách, phải làm lại bước này.
 
 7. Trên proxy HTTPS `<IP proxy>` (443), chuyển tên miền về `http://<IP máy chủ>:8083`: giữ nguyên `Host`, gửi `X-Forwarded-Proto: https` để cookie đăng nhập có cờ `Secure`, cho tải lên 300 MB.
-8. Thêm `bvna_quality` vào lịch `pg_dump` hằng ngày: bản sao lưu của RMS chỉ gồm `rms_hospital`.
+8. Đặt lịch sao lưu hằng đêm bằng `sudo bash setup.sh` (xem Sao lưu, khôi phục): bản sao lưu của RMS chỉ gồm `rms_hospital`.
 
 ### Lập trình
 
@@ -153,6 +178,7 @@ Test máy chủ: đặt `PGUSER`, `PGPASSWORD`, `PGDATABASE` rồi `npm test` tr
 | `frontend/src/lib/rules.js` | Quy tắc chấm, xếp mức, ma trận nguy cơ, Không áp dụng |
 | `frontend/src/lib/criteria.js` | Bật, tắt tiêu chí áp dụng theo kỳ; sửa nội dung, bổ sung tiêu chí; nhập, xuất Excel |
 | `frontend/src/lib/xlsx.js` | Đọc, ghi tệp .xlsx, không dùng thư viện |
+| `frontend/src/lib/flow.js` | Cấu hình quy trình: giá trị mặc định, kiểm tra trước khi lưu |
 | `frontend/src/lib/dossier.js` | Trạng thái hồ sơ tiêu chuẩn, điều kiện gửi và phê duyệt |
 | `server/policy.js` | Kiểm tra quyền từng thay đổi ở máy chủ |
 
@@ -164,8 +190,9 @@ Test máy chủ: đặt `PGUSER`, `PGPASSWORD`, `PGDATABASE` rồi `npm test` tr
 | `POST /api/password` `{current, password}` | Tự đổi mật khẩu |
 | `GET /api/state` | `{state, versions}`; `state` đúng hình dạng trong `frontend/src/store.jsx`, chỉ gồm phần người đăng nhập được xem |
 | `POST /api/changes` `{changes: [{collection, id, data, version}], log, link, op}` | Ghi một nhóm thay đổi, được hết hoặc không ghi gì. `data: null` là xóa; bỏ `version` khi tạo mới; 409 nếu người khác đã sửa trước. `op` là mã thao tác, gửi lại không bị ghi hai lần |
-| `POST /api/files` (nội dung tệp, tiêu đề `X-File-Name`), `GET`/`DELETE /api/files/:id` | Tệp minh chứng, tối đa 20 MB. Không xóa được tệp đang dùng |
+| `POST /api/files` (nội dung tệp, tiêu đề `X-File-Name`), `GET`/`DELETE /api/files/:id` | Tệp minh chứng: loại và dung lượng theo Cấu hình quy trình. Sai loại trả lỗi 415, quá dung lượng trả 413. Không xóa được tệp đang dùng |
 | `GET /api/accounts`, `PUT /api/accounts/:personId` `{username}` | QLCL, Ban Giám đốc cấp hoặc đặt lại tài khoản; mật khẩu tạm bằng `username`. Chưa đổi mật khẩu tạm thì các API khác trả 403 kèm `mustChange` |
+| `DELETE /api/accounts/:personId` | Thu hồi tài khoản, đăng xuất ngay; nhân sự và lịch sử giữ nguyên |
 | `POST /api/accounts/heads` | Cấp tài khoản cho mọi trưởng đơn vị chưa có, trả `[{personId, username}]` |
 | `POST /api/import` | Nhận tệp "Sao lưu ra tệp" của giao diện, **thay thế** toàn bộ dữ liệu |
 
@@ -216,7 +243,19 @@ Menu xếp theo đúng thứ tự các bước, mỗi vai trò chỉ thấy ph�
 | Tài khoản | Người tham gia theo từng đơn vị, tài khoản đăng nhập, vai trò: Ban Giám đốc, Phòng QLCL, Quản trị hệ thống, Trưởng đơn vị, Tổ trưởng, Thành viên |
 | Mạng lưới quản lý chất lượng | Người của từng khoa, phòng trong Mạng lưới QLCL và một đầu mối trực tiếp, khoa phòng nào chưa có. Đầu mối trực tiếp phụ trách mọi tiêu chí đơn vị chủ trì chưa chỉ định người riêng; đổi người thì phần đó chuyển theo ngay |
 | Báo cáo | Biểu mẫu tự đánh giá (Phụ lục 2), tổng hợp 112 tiêu chuẩn, danh sách Không đạt, kết quả theo đơn vị (tiêu chí tính cho khoa chủ trì tiêu chí, mức tính cho khoa chủ trì tiêu chuẩn), công việc mở (Excel); báo cáo tiến độ gửi Ban Chỉ đạo (in/PDF), lọc theo đơn vị, ưu tiên, mức tiêu chí; chốt báo cáo kỳ (giữ nguyên số liệu) và ghi ý kiến chỉ đạo |
-| Hệ thống | Sao lưu/khôi phục tệp JSON, quy tắc chấm và ma trận nguy cơ |
+| Hệ thống | Sao lưu/khôi phục tệp JSON, xóa dữ liệu chạy thử, quy tắc chấm và ma trận nguy cơ |
+
+## Cấu hình quy trình
+
+Phòng QLCL, Ban Giám đốc đổi ở Hệ thống, thẻ Cấu hình quy trình. Áp dụng ngay cho mọi kỳ, mỗi lần đổi ghi ở Lịch sử nghiệp vụ. Chưa đổi gì thì chạy như mô tả ở các mục dưới.
+
+- **Bước duyệt sau thẩm định**: 1–10 bước, đặt tên, xếp thứ tự; mỗi bước chọn vai trò (Phòng QLCL, Ban Giám đốc) hoặc đích danh từng người, một người duyệt là qua bước. Bước cuối quyết định khắc phục và phê duyệt. Người được chọn đích danh thấy mọi hồ sơ đã trình duyệt.
+- **Bước trong khoa**: tối đa 5 bước trước khi trưởng khoa duyệt minh chứng, tối đa 5 bước trước khi nghiệm thu công việc; mặc định không có. Người duyệt là tổ trưởng của người nộp hoặc người chọn đích danh, chỉ duyệt việc của khoa mình và không tự duyệt. Khoa không có người phù hợp thì bỏ qua bước đó. Người của bước vắng thì trưởng khoa duyệt thay từng bước, lịch sử ghi `instead`. Bị trả lại rồi nộp lại thì đi lại từ bước đầu. Không áp dụng cho việc trưởng khoa tự làm, việc tự giao và việc hỗ trợ khoa khác. Quy tắc ở `workStep`, `taskStep` trong `frontend/src/lib/perm.js`.
+- **Bật, tắt**: khoa phải bấm nhận phân công; bước thẩm định; gửi trước từng tiêu chí; phải quyết định khắc phục trước khi phê duyệt.
+- **Thời hạn**: hạn nhận phân công, hạn khắc phục mặc định, số ngày quá hạn thì báo vượt cấp, số ngày nhắc trước.
+- **Tệp tải lên**: chọn nhóm tệp được nhận và dung lượng tối đa mỗi tệp (1–50 MB); mặc định PDF, Word, Excel, PowerPoint, ảnh, 20 MB. Xét theo đuôi tệp, không quét nội dung. Tệp đã tải lên trước khi đổi vẫn giữ nguyên. Thêm nhóm mới ở `FILE_GROUPS` trong `frontend/src/lib/report.js`.
+- Còn hồ sơ đang chờ ở một bước (hoặc đang thẩm định) thì chưa xóa được bước đó.
+- Không cấu hình được: người chấm, gửi, thẩm định hồ sơ nào thì không duyệt hồ sơ đó; trưởng khoa chấm và gửi hồ sơ; cách xếp mức theo TCCS.
 
 ## Hồ sơ tự đánh giá
 
@@ -249,7 +288,7 @@ Quyền riêng từng người, Ban Giám đốc, Phòng QLCL và Quản trị h
 
 Quyền thao tác theo vai trò:
 
-- Ban Giám đốc, Phòng QLCL: sửa phân công, quản lý mọi đơn vị. Riêng quyết định khắc phục, phê duyệt hồ sơ và ghi ý kiến chỉ đạo chỉ Ban Giám đốc làm được, nên cần ít nhất một tài khoản Ban Giám đốc. Mở kỳ phải ghi căn cứ, mở lại kỳ đã chốt phải ghi lý do.
+- Ban Giám đốc, Phòng QLCL: sửa phân công, quản lý mọi đơn vị. Ghi ý kiến chỉ đạo chỉ Ban Giám đốc làm được; quyết định khắc phục, phê duyệt hồ sơ mặc định cũng vậy (đổi ở Cấu hình quy trình), nên cần ít nhất một tài khoản Ban Giám đốc. Mở kỳ phải ghi căn cứ, mở lại kỳ đã chốt phải ghi lý do.
 - Quản trị hệ thống: đơn vị, nhân sự, tài khoản. Không chấm điểm, không thẩm định, không khôi phục dữ liệu.
 - Phòng QLCL thẩm định mọi hồ sơ, kể cả tiêu chuẩn phòng chủ trì, nhưng phải là người khác với người đã làm, duyệt minh chứng hoặc gửi hồ sơ, nên phòng cần ít nhất hai tài khoản. Ban Giám đốc phê duyệt, không thẩm định.
 - Trưởng đơn vị chủ trì tự làm thì nộp là chuyển thẳng, không qua bước khoa duyệt, và ghi rõ "Trưởng khoa trực tiếp thực hiện".

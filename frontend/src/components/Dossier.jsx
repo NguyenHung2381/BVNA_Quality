@@ -2,22 +2,21 @@ import { useState } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
 import { useStore, useMe, assignmentOf, DIRECT_NOTE, personName, unitName } from '../store'
 import { STD_BY_CODE, critKey } from '../data/catalog'
-import { DOSSIER, dossierActions, dossierBlock, dossierOf, dossierStatus, failedOf, hasParts, isAppraised, isAuthor, lastIssues, missingOf, sendable, targetOf, undecidedBlock, withoutTask } from '../lib/dossier'
+import { DOSSIER, dossierActions, dossierBlock, dossierLabel, dossierOf, dossierStatus, failedOf, hasParts, isAppraised, isAuthor, lastIssues, missingOf, pathOf, sendable, targetOf, undecidedBlock, withoutTask } from '../lib/dossier'
 import { METHODS, RESULTS, RISK, allCrits, critOf, critSource, critsOf, fmtDate, fmtDateTime, isScoring, riskOf } from '../lib/rules'
 import { proofsOf } from '../lib/report'
 import { ProofList } from './Report'
 import { gapTask } from './TaskModal'
-import { FIX_DAYS } from '../lib/work'
+import { flowOf, nextStep, stepOf } from '../lib/flow'
 import { Table } from './DataTable'
 import { DateInput, Field, Modal, NoteModal, Progress, ResultBadge, RiskBadge, Options, ModalFoot, flip, Select, need } from './ui'
 
 export function DossierBadge({ code }) {
   const { state } = useStore()
-  const s = DOSSIER[dossierStatus(state, code)]
-  return <span className={`badge ${s.cls}`}>{s.label}</span>
+  return <span className={`badge ${DOSSIER[dossierStatus(state, code)].cls}`}>{dossierLabel(state, code)}</span>
 }
 
-// fix: quyết định của Ban Giám đốc với tiêu chí Không đạt; chưa quyết định thì không hiện
+// fix: quyết định ở bước duyệt cuối với tiêu chí Không đạt; chưa quyết định thì không hiện
 export const FixBadge = ({ fix }) => (fix == null ? null : <span className={`badge ${fix ? 's-doing' : 'b-kad'}`}>{fix ? 'Cần khắc phục' : 'Chưa khắc phục kỳ này'}</span>)
 
 // Quyết định áp dụng / không áp dụng cả tiêu chuẩn theo dịch vụ thực tế (P02, P12)
@@ -72,6 +71,7 @@ const ACTION = {
   bounce: { label: 'Trả bổ sung', log: 'Trả bổ sung tiêu chí đã gửi trước của', note: 'Yêu cầu chung' },
   start: { label: 'Bắt đầu thẩm định', log: 'Bắt đầu thẩm định', primary: true },
   accept: { label: 'Đủ căn cứ, trình duyệt', log: 'Trình phê duyệt', primary: true, note: 'Nhận xét thẩm định' },
+  pass: { label: 'Duyệt, chuyển bước sau', log: 'Duyệt một bước', primary: true, note: 'Ý kiến' },
   approve: { label: 'Phê duyệt', log: 'Phê duyệt', primary: true, note: 'Căn cứ quyết định', required: true },
   return: { label: 'Trả bổ sung', log: 'Trả bổ sung', note: 'Yêu cầu chung' },
   reopen: { label: 'Mở lại hồ sơ', log: 'Mở lại', note: 'Căn cứ mở lại, nội dung cần sửa', required: true },
@@ -79,23 +79,26 @@ const ACTION = {
   fix: { label: 'Quyết định khắc phục', log: 'Quyết định khắc phục', primary: true },
 }
 
-// Ba bước của hồ sơ, mỗi bước ghi người làm và thời điểm
-const STEP_OF = { submitted: 1, reviewing: 1, pending: 2, approved: 3, closed: 3 }
+// Các bước của hồ sơ, mỗi bước ghi người làm và thời điểm
 function DossierSteps({ code }) {
   const { state } = useStore()
   const d = dossierOf(state, code)
   const status = dossierStatus(state, code)
-  const cur = STEP_OF[status] ?? 0
-  const ok = cur === 3 && d.history.findLast((h) => h.status === 'approved')
+  const { review, steps: signs } = pathOf(state, code)
+  const first = review ? 2 : 1 // vị trí của bước duyệt đầu tiên
+  const cur = { submitted: 1, reviewing: 1, pending: first + signs.findIndex((s) => d && s.id === stepOf(state, d).id), approved: first + signs.length, closed: first + signs.length }[status] ?? 0
   const steps = [
     ['Gửi hồ sơ', status === 'partial' ? `Đã gửi trước ${Object.keys(d.parts).length} tiêu chí` : d?.submittedBy ? `${personName(state, d.submittedBy)}, ${fmtDateTime(d.submittedAt)} (lần gửi ${d.version})` : 'Chưa gửi'],
-    ['Thẩm định', `${d?.reviewerId ? personName(state, d.reviewerId) : 'Chưa phân công'}${d?.reviewDue ? `, hạn ${fmtDate(d.reviewDue)}` : ''}`],
-    ['Phê duyệt', ok ? `${personName(state, ok.by)}, ${fmtDateTime(ok.at)}` : 'Chưa phê duyệt'],
-  ]
+    review && ['Thẩm định', `${d?.reviewerId ? personName(state, d.reviewerId) : 'Chưa phân công'}${d?.reviewDue ? `, hạn ${fmtDate(d.reviewDue)}` : ''}`],
+    ...signs.map((s, i) => {
+      const h = first + i < cur && s.sign
+      return [s.name, h ? `${personName(state, h.by)}, ${fmtDateTime(h.at)}` : first + i < cur ? '' : 'Chưa duyệt']
+    }),
+  ].filter(Boolean)
   return (
     <ol className="work-steps dossier-steps" aria-label="Các bước của hồ sơ">
       {steps.map(([t, sub], i) => (
-        <li key={t} className={i < cur ? 'done' : i === cur ? `cur ${status === 'returned' ? 'warn' : ''}` : ''} aria-current={i === cur ? 'step' : undefined}>
+        <li key={i} className={i < cur ? 'done' : i === cur ? `cur ${status === 'returned' ? 'warn' : ''}` : ''} aria-current={i === cur ? 'step' : undefined}>
           <span className="step-dot">{i < cur ? <Check size={13} /> : i + 1}</span>
           <span className="step-t">{t}</span>
           <span className="step-sub">{sub}</span>
@@ -138,9 +141,11 @@ export default function DossierPanel({ code, seen, issues, setIssues }) {
     if (['return', 'bounce', 'accept'].includes(action)) setIssues({})
   }
   const click = (action) => (ACTION[action].note || ['assign', 'fix', 'send'].includes(action) ? setAsk(action) : run(action))
+  const labelOf = (action) => (action === 'submit' && !flowOf(state).review ? 'Gửi duyệt' : ACTION[action].label)
   const blockOf = (action) => {
     if (action === 'submit') return dossierBlock(state, code, 'submit')
     if (action === 'approve') return undecidedBlock(state, code)
+    if (action === 'start') return dossierBlock(state, code, 'start', { by: me.id })
     if (action === 'return' && status !== 'pending') return dossierBlock(state, code, 'return', { issues: list })
     if (action === 'bounce') return dossierBlock(state, code, 'bounce', { issues: list })
     if (action === 'accept' && list.length) return `Đang ghi ${list.length} nội dung cần bổ sung, hãy trả bổ sung hoặc xóa nhận xét`
@@ -157,7 +162,7 @@ export default function DossierPanel({ code, seen, issues, setIssues }) {
           <div className="row-gap wrap">
             {actions.map((k) => (
               <button key={k} className={`btn ${ACTION[k].primary ? 'primary' : ''}`} disabled={!!blockOf(k)} onClick={() => click(k)}>
-                {ACTION[k].label}
+                {labelOf(k)}
               </button>
             ))}
           </div>
@@ -165,12 +170,12 @@ export default function DossierPanel({ code, seen, issues, setIssues }) {
         {/* chờ quyết định khắc phục và ghi nội dung cần bổ sung đã có lời nhắc riêng bên dưới */}
         {actions.filter((k) => !['approve', 'return', 'bounce'].includes(k) && blockOf(k)).map((k) => (
           <p key={k} className="muted small">
-            Chưa bấm được <b>{ACTION[k].label}</b>: {blockOf(k)}.
+            Chưa bấm được <b>{labelOf(k)}</b>: {blockOf(k)}.
           </p>
         ))}
         <DossierSteps code={code} />
         {isAuthor(state, me, code) && ['submitted', 'reviewing', 'pending'].includes(status) && (
-          <p className="muted small">Bạn đã làm, duyệt ở khoa hoặc gửi hồ sơ này nên không thẩm định, phê duyệt được. Người khác của Phòng QLCL thẩm định.</p>
+          <p className="muted small">Bạn đã làm, duyệt ở khoa hoặc gửi hồ sơ này nên không thẩm định, phê duyệt được. Cần người khác làm bước này.</p>
         )}
         {['draft', 'doing', 'partial', 'returned'].includes(status) && !isScoring(state.rounds.find((r) => r.id === state.activeRoundId)) && (
           <div className="callout small warn-callout">Kỳ đang chọn không chấm điểm hoặc chưa mở nên chưa gửi được hồ sơ. Chọn kỳ tự đánh giá đang mở ở thanh trên cùng.</div>
@@ -303,7 +308,7 @@ export default function DossierPanel({ code, seen, issues, setIssues }) {
           {[...(d?.history || [])].reverse().map((h, i, all) => (
             <div key={h.at + i} className="list-row">
               <span className="grow">
-                <b>{personName(state, h.by)}</b> {h.status === 'assign' ? `phân công ${personName(state, h.to)} thẩm định` : h.status === 'fix' ? 'quyết định khắc phục' : h.status === 'bounce' ? 'trả bổ sung tiêu chí đã gửi trước' : h.status === 'partial' ? `gửi trước tiêu chí ${h.nos.filter((no) => seen.has(no)).join(', ')}` : `chuyển sang "${DOSSIER[h.status].label}"`}
+                <b>{personName(state, h.by)}</b> {h.status === 'assign' ? `phân công ${personName(state, h.to)} thẩm định` : h.status === 'fix' ? 'quyết định khắc phục' : h.status === 'bounce' ? 'trả bổ sung tiêu chí đã gửi trước' : h.name ? `duyệt ở bước "${h.name}"` : h.status === 'partial' ? `gửi trước tiêu chí ${h.nos.filter((no) => seen.has(no)).join(', ')}` : `chuyển sang "${DOSSIER[h.status].label}"`}
                 {h.version && ` (lần gửi ${h.version})`}
                 {h.note && <div>{h.note}</div>}
                 {h.issues?.filter((x) => seen.has(x.no)).map((x) => (
@@ -329,10 +334,10 @@ export default function DossierPanel({ code, seen, issues, setIssues }) {
       {ask === 'send' && <SendModal code={code} onClose={() => setAsk(null)} />}
       {ask && !['assign', 'fix', 'send'].includes(ask) && (
         <NoteModal
-          title={`${ACTION[ask].label}: ${code}`}
+          title={`${labelOf(ask)}: ${code}`}
           label={ACTION[ask].note}
-          hint={ask === 'submit' ? 'Bạn xác nhận kết quả và căn cứ đúng thực tế. Gửi xong thì không sửa được, trừ khi hồ sơ bị trả bổ sung.' : ['return', 'bounce'].includes(ask) && list.length ? `Gửi kèm nội dung cần bổ sung ở ${list.length} tiêu chí.` : ''}
-          yes={ACTION[ask].label}
+          hint={ask === 'pass' ? `Hồ sơ chuyển sang bước "${nextStep(state, d).name}".` : ask === 'submit' ? 'Bạn xác nhận kết quả và căn cứ đúng thực tế. Gửi xong thì không sửa được, trừ khi hồ sơ bị trả bổ sung.' : ['return', 'bounce'].includes(ask) && list.length ? `Gửi kèm nội dung cần bổ sung ở ${list.length} tiêu chí.` : ''}
+          yes={labelOf(ask)}
           required={ACTION[ask].required || (ask === 'return' && !list.length)}
           onSave={(note) => run(ask, { note, ...(['return', 'bounce'].includes(ask) && { issues: list }) })}
           onClose={() => setAsk(null)}
@@ -397,7 +402,7 @@ function Changes({ now, before }) {
   return <div className="muted small">{diff.length ? `Đổi so với lần trước: ${diff.map((no) => `${no} (${label(before[no])} → ${label(now[no])})`).join(', ')}` : 'Không đổi kết quả so với lần trước'}</div>
 }
 
-// Ban Giám đốc chọn tiêu chí Không đạt cần khắc phục; tiêu chí được chọn mà chưa có việc thì giao việc luôn
+// Người duyệt bước cuối chọn tiêu chí Không đạt cần khắc phục; tiêu chí được chọn mà chưa có việc thì giao việc luôn
 function FixModal({ code, onClose }) {
   const { state, api } = useStore()
   const me = useMe()
@@ -424,7 +429,7 @@ function FixModal({ code, onClose }) {
         </ModalFoot>
       }
     >
-      <p className="small">Đánh dấu tiêu chí cần khắc phục. Việc được giao cho người phụ trách đã đề xuất; chưa có thì giao đầu mối, rồi đến trưởng đơn vị đang chủ trì tiêu chí đó. Hạn lấy theo đề xuất hoặc kế hoạch, đã qua thì là {FIX_DAYS} ngày kể từ hôm nay. Việc đã giao trước đó vẫn giữ nguyên.</p>
+      <p className="small">Đánh dấu tiêu chí cần khắc phục. Việc được giao cho người phụ trách đã đề xuất; chưa có thì giao đầu mối, rồi đến trưởng đơn vị đang chủ trì tiêu chí đó. Hạn lấy theo đề xuất hoặc kế hoạch, đã qua thì là {flowOf(state).days.fix} ngày kể từ hôm nay. Việc đã giao trước đó vẫn giữ nguyên.</p>
       {allCrits(STD_BY_CODE[code], state.overrides)
         .filter((c) => nos.includes(c.no))
         .map((c) => {

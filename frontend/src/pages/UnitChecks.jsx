@@ -27,7 +27,7 @@ export default function UnitChecks({ query }) {
         sub={
           <>
             {scoring && `Kỳ "${round.name}"${round.date ? `, hạn ${fmtDate(round.date)}` : ''}. `}
-            Phòng QLCL phân tiêu chí, từng khoa tự chấm phần của mình, kết quả tự lưu và tổng hợp ngay. Ban Giám đốc quyết định khắc phục sau khi thẩm định xong.
+            Phòng QLCL phân tiêu chí, từng khoa tự chấm phần của mình, kết quả tự lưu và tổng hợp ngay. Người phê duyệt quyết định khắc phục ở hồ sơ.
           </>
         }
       />
@@ -167,7 +167,7 @@ function Summary({ rows }) {
                             <StatusBadge status={t.status} overdue={isOverdue(t)} />
                           </button>
                         ))}
-                        {!tasks.length && <div className="small tone-text-warning-ink">{!isAppraised(d) ? 'Chờ thẩm định xong' : canFix ? 'Chưa có việc' : 'Chờ Ban Giám đốc quyết định'}</div>}
+                        {!tasks.length && <div className="small tone-text-warning-ink">{!isAppraised(d) ? 'Chờ thẩm định xong' : canFix ? 'Chưa có việc' : 'Chờ quyết định khắc phục'}</div>}
                         {!tasks.length && canFix && (
                           <button type="button" className="btn sm" onClick={() => plan(r)}>
                             Giao khắc phục

@@ -528,7 +528,7 @@ a.list-row:hover { background: var(--row-hover); text-decoration: none; }
 .result-ctl button { border: 0; background: #fff; padding: 4px 9px; font-size: 12px; font-weight: 700; cursor: pointer; border-right: 1px solid var(--line); color: var(--text-3); min-width: 38px; }
 .result-ctl button:last-child { border-right: 0; }
 .result-ctl button:disabled { cursor: not-allowed; }
-.result-ctl button:not(:disabled):hover { background: var(--surface-2); }
+.result-ctl button:not(.on):not(:disabled):hover { background: var(--surface-2); }
 .result-ctl .r-dat.on { background: var(--brand); color: #fff; }
 .result-ctl .r-khongdat.on { background: var(--critical-strong); color: #fff; }
 .crit-detail { padding: 4px 16px 14px 42px; }
@@ -935,9 +935,10 @@ a.list-row:hover { background: var(--row-hover); text-decoration: none; }
 @media (max-width: 760px) { .work-steps { grid-template-columns: repeat(2, 1fr); row-gap: 6px; } }
 
 /* thẻ Hồ sơ của tiêu chuẩn */
-.work-steps.dossier-steps { grid-template-columns: repeat(3, 1fr); margin-top: 16px; }
+.work-steps.dossier-steps { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); row-gap: 12px; margin-top: 16px; }
 .dossier-steps li { align-content: flex-start; gap: 4px 8px; font-size: 14px; }
 .dossier-steps .step-dot { width: 24px; height: 24px; font-size: 12px; }
+.dossier-steps .step-t { max-width: calc(100% - 64px); } /* tên bước do bệnh viện đặt, có thể dài */
 .dossier-steps .step-sub { order: 1; padding: 0 12px 0 32px; font-size: 13px; margin: 0; }
 .dossier-ready { display: flex; align-items: center; gap: 10px; }
 .dossier-ready .progress { width: 140px; }
@@ -1236,4 +1237,19 @@ fieldset.steps { display: flex; flex-direction: column; gap: 16px; }
   .se-row > :nth-child(3) { grid-area: 2 / 2; }
   .se-row > :nth-child(4) { grid-area: 3 / 2; }
   .se-row > :nth-child(5) { grid-area: 1 / 3; }
+}
+
+/* ---------- Cấu hình quy trình ---------- */
+.flow-steps { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.flow-steps > li { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line-2); border-radius: 8px; }
+.flow-steps .form-grid { flex: 1; min-width: 0; }
+.flow-steps .crit-only { white-space: normal; }
+.flow-tools { display: flex; flex: none; }
+.flow-tools .icon-btn:disabled { opacity: 0.35; cursor: default; }
+.flow-rules { display: flex; flex-direction: column; gap: 10px; }
+.flow-rules label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+.flow-rules .field-hint { display: block; }
+.flow-save { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 640px) {
+  .flow-steps > li { flex-direction: column-reverse; }
 }

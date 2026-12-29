@@ -16,7 +16,7 @@ const RANK = { ratcao: 0, cao: 1, tb: 2, thap: 3 }
 export default function Risks() {
   return (
     <div className="page">
-      <PageHead title="Nguy cơ" sub="Tiêu chí Không đạt xếp theo ma trận nguy cơ (Bảng 3). Sau khi thẩm định xong, Ban Giám đốc quyết định tiêu chí nào cần khắc phục ở hồ sơ tiêu chuẩn." />
+      <PageHead title="Nguy cơ" sub="Tiêu chí Không đạt xếp theo ma trận nguy cơ (Bảng 3). Sau khi thẩm định xong, người phê duyệt quyết định tiêu chí nào cần khắc phục ở hồ sơ tiêu chuẩn." />
       <Register />
     </div>
   )
@@ -129,11 +129,11 @@ function Register() {
                     <StatusBadge status={t.status} overdue={isOverdue(t)} />
                   </button>
                 ))
-              if (fix === false) return <span className="small muted">Ban Giám đốc: chưa khắc phục kỳ này</span>
+              if (fix === false) return <span className="small muted">Quyết định: chưa khắc phục kỳ này</span>
               if (fix == null)
                 return (
                   <a href={`#/standards/${s.code}?tab=dossier`} className={`small ${isHighRisk(risk) ? 'tone-text-critical' : 'tone-text-warning-ink'}`}>
-                    Chờ thẩm định, Ban Giám đốc quyết định
+                    Chờ quyết định khắc phục
                   </a>
                 )
               return (

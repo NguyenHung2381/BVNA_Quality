@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { KeyRound, KeySquare, Plus, Pencil, Trash2, UserCog } from 'lucide-react'
+import { KeyRound, KeySquare, Plus, Pencil, Trash2, UserCog, UserX } from 'lucide-react'
 import { useStore, useMe, ROLES, PERMS, canManageOrg, canManagePerson, personName, saveBlock } from '../store'
 import { fold } from '../data/catalog'
 import { networkOf } from '../lib/resp'
@@ -56,6 +56,17 @@ export default function People() {
     if (state.tasks.some((t) => t.assigneeId === p.id && t.status !== 'done')) return say('Người này còn công việc đang mở. Hãy chuyển giao trước khi xóa.')
     if (state.tasks.some((t) => t.trackerId === p.id && t.status !== 'done')) return say('Người này đang theo dõi tiến độ nhiệm vụ. Hãy cử người khác theo dõi trước khi xóa.')
     if (await ask('Xóa nhân sự', `Xóa ${p.name}?`, { danger: true })) api.deletePerson(p.id)
+  }
+
+  const revoke = async (p) => {
+    const note = p.role === 'manager' ? ' Nếu người này thôi làm trưởng đơn vị thì đổi cả vai trò, để không bị cấp lại khi cấp tài khoản trưởng đơn vị.' : ''
+    if (!(await ask('Thu hồi tài khoản', `Thu hồi tài khoản "${usernames[p.id]}" của ${p.name}? Người này bị đăng xuất ngay và không vào được nữa. Kết quả, lịch sử của họ giữ nguyên.${note}`, { danger: true }))) return
+    try {
+      await call('DELETE', `/accounts/${encodeURIComponent(p.id)}`)
+    } catch (e) {
+      say(`Chưa thu hồi được: ${e.message}`)
+    }
+    loadAccounts()
   }
 
   const placeholders = state.people.filter((p) => p.placeholder).length
@@ -146,9 +157,14 @@ export default function People() {
               (canManagePerson(me, p) || (me.role === 'manager' && me.unitId === p.unitId)) && (
                 <>
                   {canManagePerson(me, p) && p.id !== me.id && usernames?.[p.id] && (
-                    <button className="icon-btn subtle" onClick={() => setAccount(p)} title="Đặt lại tài khoản" aria-label={`Tài khoản của ${p.name}`}>
-                      <KeyRound size={14} />
-                    </button>
+                    <>
+                      <button className="icon-btn subtle" onClick={() => setAccount(p)} title="Đặt lại tài khoản" aria-label={`Tài khoản của ${p.name}`}>
+                        <KeyRound size={14} />
+                      </button>
+                      <button className="icon-btn subtle" onClick={() => revoke(p)} title="Thu hồi tài khoản" aria-label={`Thu hồi tài khoản của ${p.name}`}>
+                        <UserX size={14} />
+                      </button>
+                    </>
                   )}
                   <button className="icon-btn subtle" onClick={() => setEdit(p)} aria-label={`Sửa ${p.name}`}>
                     <Pencil size={14} />

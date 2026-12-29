@@ -418,7 +418,7 @@ a.list-row:hover { background: var(--row-hover); text-decoration: none; }
 .data-table { scroll-margin-top: 80px; }
 .data-table .table .stt { width: 60px; color: var(--text-2); }
 .data-table .table .num { text-align: right; }
-.data-table .link-btn { font-size: inherit; text-align: left; }
+.data-table .link-btn { font-size: inherit; text-align: left; white-space: normal; }
 .crit-table .mx-row.d1 td { background: var(--surface); }
 .crit-table .mx-row.d1:hover td { background: var(--row-hover); }
 .crit-table .mx-row b { font-size: 16px; font-weight: 600; }

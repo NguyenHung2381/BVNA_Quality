@@ -1,6 +1,6 @@
 // Giai đoạn 3: báo cáo theo khoa (xuất Excel)
 import { reportText } from './report'
-import { RESULTS, fmtDate, isOverdue, TASK_STATUS } from './rules'
+import { RESULTS, fmtDate, isOverdue, TASK_STATUS, todayISO } from './rules'
 import { allWork, WORK, SUPPORT, workDone } from './work'
 import { downloadExcel } from './export'
 import { unitName, personName } from '../store'
@@ -124,7 +124,7 @@ export function exportUnit(state, unitId) {
       t.description || '',
     ]),
   )
-  downloadExcel(`Bao-cao-khoa-${unitId}-${new Date().toISOString().slice(0, 10)}`, {
+  downloadExcel(`Bao-cao-khoa-${unitId}-${todayISO()}`, {
     title: `BÁO CÁO TRIỂN KHAI TCCS 01:2026/BYT – ${name.toUpperCase()}`,
     subtitle: `Xuất ngày ${fmtDate(new Date().toISOString())} · Kỳ đánh giá: ${round?.name || ''}`,
     header: ['STT', 'Tiêu chuẩn', 'Mức', 'Tiêu chí', 'Nội dung', 'Đầu mối / người làm', 'Khoa hỗ trợ', 'Trạng thái', 'Hạn', 'Kết quả', 'Bằng chứng', 'Nhiệm vụ đang mở', 'Ghi chú'],

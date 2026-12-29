@@ -32,6 +32,11 @@ export function safeUrl(url) {
   }
 }
 
+export const badLink = (p) => p.type === 'link' && !!p.url?.trim() && !safeUrl(p.url)
+export const BAD_LINK = 'Sửa hoặc gỡ đường dẫn không hợp lệ'
+// Lý do chưa nộp được, hoặc null
+export const reportBlock = (r) => (r.proofs.some(badLink) ? BAD_LINK : canSubmitReport(r) ? null : NEED_REPORT)
+
 export const proofTitle = (p, documents) => (p.type === 'doc' ? documents.find((d) => d.id === p.docId)?.title || 'Văn bản đã xóa' : p.title || p.name || p.url || 'Minh chứng')
 
 // Bỏ dòng trống trước khi lưu

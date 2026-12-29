@@ -7,6 +7,7 @@ import { METHODS, RESULTS, RISK, allCrits, critOf, critSource, critsOf, fmtDate,
 import { proofsOf } from '../lib/report'
 import { ProofList } from './Report'
 import { gapTask } from './TaskModal'
+import { FIX_DAYS } from '../lib/work'
 import { Table } from './DataTable'
 import { DateInput, Field, Modal, NoteModal, Progress, ResultBadge, RiskBadge, Options, ModalFoot, flip, Select, need } from './ui'
 
@@ -423,7 +424,7 @@ function FixModal({ code, onClose }) {
         </ModalFoot>
       }
     >
-      <p className="small">Đánh dấu tiêu chí cần khắc phục. Việc được giao cho người phụ trách đã đề xuất; chưa có thì giao đầu mối, rồi đến trưởng đơn vị đang chủ trì tiêu chí đó. Việc đã giao trước đó vẫn giữ nguyên.</p>
+      <p className="small">Đánh dấu tiêu chí cần khắc phục. Việc được giao cho người phụ trách đã đề xuất; chưa có thì giao đầu mối, rồi đến trưởng đơn vị đang chủ trì tiêu chí đó. Hạn lấy theo đề xuất hoặc kế hoạch, đã qua thì là {FIX_DAYS} ngày kể từ hôm nay. Việc đã giao trước đó vẫn giữ nguyên.</p>
       {allCrits(STD_BY_CODE[code], state.overrides)
         .filter((c) => nos.includes(c.no))
         .map((c) => {

@@ -9,7 +9,7 @@ import { getSnapshot } from '../lib/sync'
 import { resolveResp } from '../lib/resp'
 import { gradesWork, workDone, workDue, workStatus } from '../lib/work'
 import { critOf, fmtDate, isScoring, todayISO } from '../lib/rules'
-import { canSubmitReport, cleanReport, hasReport, NEED_REPORT, normReport, proofsOf } from '../lib/report'
+import { cleanReport, hasReport, normReport, proofsOf, reportBlock } from '../lib/report'
 import { ask, say, DiscardModal, Modal, StatusBadge, go, Why } from './ui'
 import { DueText, SupportRow, WorkLog, submitLabel, WorkModal, WorkSteps } from './Work'
 import { ReqNote } from './AckControl'
@@ -76,7 +76,7 @@ function useCritReport(code, no) {
     setBase({ ...base, raw: critView(getSnapshot().state, me, code, no).raw, value })
     return true
   }
-  return { v, base, rep, setRep, busy, setBusy, files, dirty, save, ready: canSubmitReport(cleanReport(rep)) }
+  return { v, base, rep, setRep, busy, setBusy, files, dirty, save, block: reportBlock(cleanReport(rep)) }
 }
 
 function CritForm({ f, code, proofLabel, autoFocus }) {
@@ -159,7 +159,7 @@ export function CritReport({ code, no, method, methodLabel, children }) {
         <span className="muted small" role="status">
           {busy ? 'Đang tải tệp lên…' : dirty ? 'Đang nhập, chưa lưu' : editing && 'Tự lưu khi rời ô nhập'}
         </span>
-        <Why>{!f.ready && !busy && NEED_REPORT}</Why>
+        <Why>{!busy && f.block}</Why>
         {editing && (
           <button type="button" className="btn" disabled={busy} onClick={done}>
             Xong
@@ -168,7 +168,7 @@ export function CritReport({ code, no, method, methodLabel, children }) {
         <button
           type="button"
           className="btn primary"
-          disabled={!f.ready || busy}
+          disabled={!!f.block || busy}
           onClick={() => {
             pending.current = null // nộp đã gồm phần chưa lưu
             save(true)
@@ -189,7 +189,7 @@ export default function CritModal({ code, no, onClose }) {
   const lbl = `${code} · tiêu chí ${no}`
   const f = useCritReport(code, no)
   const { cr, w, a, r, tasks, status, c, edit } = f.v
-  const { busy, dirty, ready } = f
+  const { busy, dirty, block } = f
   const requests = (state.support || []).filter((q) => q.code === code && q.nos?.includes(no))
   const { due, fromPlan } = workDue(state, code, no)
   const overdue = !workDone(status) && !!due && due < todayISO() && !!r.focal
@@ -226,7 +226,7 @@ export default function CritModal({ code, no, onClose }) {
               <HandHelping size={14} /> Nhờ hỗ trợ
             </button>
           )}
-          <Why>{edit && (busy ? 'Đang tải tệp lên…' : !ready && NEED_REPORT)}</Why>
+          <Why>{edit && (busy ? 'Đang tải tệp lên…' : block)}</Why>
           <button type="button" className="btn" onClick={close}>
             Đóng
           </button>
@@ -235,7 +235,7 @@ export default function CritModal({ code, no, onClose }) {
               <button type="button" className="btn" disabled={!dirty || busy} onClick={() => save(false)}>
                 Lưu nháp
               </button>
-              <button type="button" className="btn primary" disabled={!ready || busy} onClick={() => save(true)}>
+              <button type="button" className="btn primary" disabled={!!block || busy} onClick={() => save(true)}>
                 <Send size={14} /> {submitLabel(me, c)}
               </button>
             </>

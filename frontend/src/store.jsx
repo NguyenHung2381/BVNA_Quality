@@ -7,7 +7,7 @@ import { parseKey, respAt, scopeLabel } from './lib/resp'
 import { DIRECT_NOTE, canApproveWork, isUnitHead } from './lib/perm'
 import { applyDossier, dossierActions, dossierBlock, dossierKey, returnWork } from './lib/dossier'
 import { applyCrits, applyImport, importSummary, scopeRounds, writeCrit } from './lib/criteria'
-import { settle } from './lib/rules'
+import { settle, todayISO } from './lib/rules'
 import { getSnapshot, importState, mutate, subscribe } from './lib/sync'
 import { cancelSupportTask, countedSteps, descendantsOf, finishSupport, rollup, syncAll, syncProgress } from './lib/taskflow'
 import { checkKey } from './lib/unitCheck'
@@ -381,7 +381,7 @@ const api = {
               collaborators: [],
               priority: 'normal',
               status: 'todo',
-              start: at.slice(0, 10),
+              start: todayISO(),
               due: q.due || '',
               progress: 0,
               checklist: extra.checklist || [],
@@ -464,7 +464,7 @@ const api = {
             collaborators: [],
             priority: p.priority,
             status: 'todo',
-            start: now.slice(0, 10),
+            start: todayISO(),
             progress: 0,
             checklist: [],
             comments: [],

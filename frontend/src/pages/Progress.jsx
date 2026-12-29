@@ -3,7 +3,7 @@ import { FileSpreadsheet, X } from 'lucide-react'
 import { useStore, unitName, personName } from '../store'
 import { fold, CHAPTER_OPTIONS } from '../data/catalog'
 import { allWork, funnel, FUNNEL, unitRanking, escalations, ESC_LEVEL, WORK } from '../lib/work'
-import { RESULTS, fmtDate, pct } from '../lib/rules'
+import { RESULTS, fmtDate, pct, todayISO } from '../lib/rules'
 import { downloadExcel } from '../lib/export'
 import { exportUnit } from '../lib/unitReport'
 import DataTable from '../components/DataTable'
@@ -31,7 +31,7 @@ export default function ProgressPage({ query }) {
   const stageInfo = FUNNEL.find(([k]) => k === stage)
 
   const exportStuck = () =>
-    downloadExcel(`Tieu-chi-ket-${stage}-${new Date().toISOString().slice(0, 10)}`, {
+    downloadExcel(`Tieu-chi-ket-${stage}-${todayISO()}`, {
       title: `TIÊU CHÍ ĐANG KẸT: ${stageInfo[2].toUpperCase()}`,
       subtitle: `Xuất ngày ${fmtDate(new Date().toISOString())} · ${stuck.length} tiêu chí`,
       header: ['STT', 'Tiêu chuẩn', 'Mức', 'Tiêu chí', 'Nội dung', 'Khoa chủ trì', 'Đầu mối', 'Trạng thái', 'Hạn', 'Kết quả kỳ này'],

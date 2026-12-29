@@ -78,7 +78,7 @@ export function HistoryPage() {
   )
 }
 
-const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')
+const stamp = () => new Date().toLocaleString('sv-SE').slice(0, 16).replace(/[: ]/g, '-')
 
 export default function System() {
   const { state, api } = useStore()

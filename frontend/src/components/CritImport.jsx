@@ -3,6 +3,7 @@ import { Download, Upload } from 'lucide-react'
 import { useStore } from '../store'
 import { critSheet, importSummary, planImport } from '../lib/criteria'
 import { downloadXlsx } from '../lib/export'
+import { todayISO } from '../lib/rules'
 import { readXlsx } from '../lib/xlsx'
 import { Table } from './DataTable'
 import { Field, Modal, ModalFoot, FileInput, need } from './ui'
@@ -40,7 +41,7 @@ export default function CritImport({ onClose }) {
         Tải bộ tiêu chí về, sửa trong Excel rồi chọn lại tệp. Nhập được trạng thái áp dụng, nội dung tiêu chí và tiêu chí bổ sung. Dòng xóa khỏi tệp hoặc ô để trống thì giữ nguyên.
       </p>
       <div className="row-gap wrap">
-        <button className="btn" onClick={() => downloadXlsx(`Bo-tieu-chi-${new Date().toISOString().slice(0, 10)}.xlsx`, critSheet(state))}>
+        <button className="btn" onClick={() => downloadXlsx(`Bo-tieu-chi-${todayISO()}.xlsx`, critSheet(state))}>
           <Download size={16} /> Tải tệp Excel
         </button>
         <button className="btn" onClick={() => file.current.click()}>

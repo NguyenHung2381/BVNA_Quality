@@ -4,7 +4,7 @@ import { ask, say, DiscardModal, Modal, DateInput, Field, Avatar, Progress, Stat
 import { FlowPanel, TaskActionModal } from './TaskFlow'
 import { ReportForm, ReportView, useReportFiles } from './Report'
 import { StepEditor, StepList, newStep } from './Steps'
-import { canSubmitReport, cleanReport, fileIdsOf, hasReport, NEED_REPORT, normReport } from '../lib/report'
+import { BAD_LINK, badLink, canSubmitReport, cleanReport, fileIdsOf, hasReport, NEED_REPORT, normReport } from '../lib/report'
 import { deleteFiles } from '../lib/files'
 import { getSnapshot } from '../lib/sync'
 import { childrenOf, closeBlock, countedSteps, descendantsOf, givenSteps, isHeadTask, isLeadTask, stepProgress, taskProgress, HEAD_ROLES } from '../lib/taskflow'
@@ -12,7 +12,7 @@ import { childrenOf, closeBlock, countedSteps, descendantsOf, givenSteps, isHead
 const LEVEL_SHORT = { 1: 'Nhận thức và Cấu trúc', 2: 'Quy trình và Triển khai', 3: 'Kết quả và Thực hành tốt nhất' }
 import { STANDARDS, STD_BY_CODE, fold, critKey } from '../data/catalog'
 import { coopUnits, respOf } from '../lib/resp'
-import { assignBlock, workDue } from '../lib/work'
+import { assignBlock, fixDue } from '../lib/work'
 import { TASK_STATUS, TASK_PRIORITY, allCrits, critOf, critsOf, isHighRisk, isOverdue, riskOf, fmtDate, fmtDateTime, todayISO } from '../lib/rules'
 import { useStore, useMe, unitName, canManageAll, canAssignTo, canEditTask, canCloseTask, assignmentOf, personName, saveBlock, uid } from '../store'
 
@@ -44,7 +44,6 @@ export function newTask(state, preset = {}) {
 export function gapTask(state, me, code, no) {
   const x = state.assessments[state.activeRoundId]?.[critKey(code, no)] || {}
   const r = respOf(state, code, no)
-  const due = x.due || workDue(state, code, no).due
   const text = critOf(state.overrides, code, no).text.split('\n')[0]
   const head = state.people.find((p) => p.unitId === r.lead && HEAD_ROLES.includes(p.role)) || me
   return {
@@ -60,7 +59,7 @@ export function gapTask(state, me, code, no) {
       .map((s) => newStep(me.id, { text: s.trim() })),
     assigneeId: x.ownerId || r.focal || head.id,
     unitId: r.lead || head.unitId,
-    due: x.due || (due > todayISO() ? due : ''),
+    due: fixDue(state, code, no),
     priority: isHighRisk(riskOf(x.freq, x.impact)) ? 'high' : 'normal',
   }
 }
@@ -178,7 +177,8 @@ export default function TaskModal({ task: initial, onClose }) {
   const manage = canWork && owner && t.assigneeId !== me.id
   // giao cho người khác thì phải có nhiệm vụ cụ thể để tính tiến độ; việc cũ chưa ghi chỉ bị chặn khi sửa thông tin giao việc
   const needSteps = manage && !kids.length && !counted.length && (form || givenSteps(initial).length > 0)
-  const invalid = need(!t.title.trim() && 'tên công việc', !t.assigneeId && 'người thực hiện', !t.due && 'hạn hoàn thành', needSteps && 'nhiệm vụ cụ thể')
+  // việc chưa có hạn cũng vậy: người làm không sửa được hạn nên không chặn họ lưu, nộp
+  const invalid = (!form && report.proofs.some(badLink) && BAD_LINK) || need(!t.title.trim() && 'tên công việc', !t.assigneeId && 'người thực hiện', form && !t.due && 'hạn hoàn thành', needSteps && 'nhiệm vụ cụ thể')
   const why = busy ? 'Đang tải tệp lên…' : invalid || (form ? !isNew && !dirty && 'Chưa có thay đổi để lưu' : blocked || (!ready && NEED_REPORT))
   const toggleStep = (c) => setT((x) => ({ ...x, checklist: x.checklist.map((y) => (y.id === c.id ? { ...y, done: !y.done } : y)) }))
   const addStep = () => {

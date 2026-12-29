@@ -46,7 +46,8 @@ export const METHODS = {
 export const SAMPLE_MIN = 1
 export const SAMPLE_PASS = 0.8
 
-export const hasBasis = (a) => !!(a?.evidence?.trim() || a?.docIds?.length)
+// a: phần chấm, w: phần đầu mối đã nộp (state.work); minh chứng dạng tệp, đường dẫn, ghi chú chỉ nằm ở w
+export const hasBasis = (a, w) => !!(a?.evidence?.trim() || a?.docIds?.length || w?.evidence?.trim() || w?.report?.proofs?.length)
 
 // Lý do tiêu chí chưa được ghi Đạt, hoặc null. result: kết quả phải ghi thay cho Đạt (null = chưa đủ căn cứ để kết luận)
 export function passBlock(a, documents) {
@@ -216,7 +217,9 @@ export const TASK_PRIORITY = {
   low: { label: 'Thấp' },
 }
 
-export const todayISO = () => new Date().toISOString().slice(0, 10)
+// Ngày theo giờ Việt Nam, không theo múi giờ của máy: máy chủ chạy trong Docker dùng giờ UTC
+export const dayOf = (at) => new Date(new Date(at).getTime() + 7 * 3600000).toISOString().slice(0, 10)
+export const todayISO = () => dayOf(Date.now())
 export function isOverdue(t) {
   return t.status !== 'done' && t.due && t.due < todayISO()
 }
@@ -234,7 +237,7 @@ export function shiftDay(iso, n) {
 export const toMonth = (iso, y, m) => new Date(Date.UTC(y, m, Math.min(iso.slice(8), new Date(Date.UTC(y, m + 1, 0)).getUTCDate()))).toISOString().slice(0, 10)
 // Ngày cách iso n ngày làm việc. shortcut: chỉ bỏ thứ Bảy, Chủ nhật, thêm danh sách ngày lễ khi cần tính chính xác
 export function addWorkdays(iso, n) {
-  const d = new Date(iso.slice(0, 10) + 'T00:00:00Z')
+  const d = new Date(dayOf(iso) + 'T00:00:00Z')
   while (n > 0) {
     d.setUTCDate(d.getUTCDate() + 1)
     if (d.getUTCDay() % 6) n--
@@ -243,7 +246,7 @@ export function addWorkdays(iso, n) {
 }
 export function fmtDate(iso) {
   if (!iso) return ''
-  const [y, m, d] = iso.slice(0, 10).split('-')
+  const [y, m, d] = (iso.length > 10 ? dayOf(iso) : iso).split('-')
   return `${d}/${m}/${y}`
 }
 export function fmtDateTime(iso) {

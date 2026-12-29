@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Plus, FileSpreadsheet, CalendarClock, MessageSquare, CheckSquare, LayoutGrid, List, Users } from 'lucide-react'
 import { useStore, useMe, canEditTask, canCloseTask, unitName, personName, canManageAll } from '../store'
-import { TASK_STATUS, TASK_PRIORITY, isOverdue, fmtDate, daysLeft, pct } from '../lib/rules'
+import { TASK_STATUS, TASK_PRIORITY, isOverdue, fmtDate, daysLeft, pct, todayISO } from '../lib/rules'
 import { fold } from '../data/catalog'
 import { childrenOf, closeBlock, countedSteps, flowStats } from '../lib/taskflow'
 import { say, StatusBadge, Avatar, Progress, Tabs, go, SearchBox, Options, PageHead, Select } from '../components/ui'
@@ -37,7 +37,7 @@ export default function Tasks({ query }) {
       if (f.assignee && t.assigneeId !== f.assignee) return false
       if (f.status && t.status !== f.status) return false
       if (f.due === 'overdue' && !isOverdue(t)) return false
-      if (f.due === 'week' && (t.status === 'done' || daysLeft(t.due) > 7 || daysLeft(t.due) < 0)) return false
+      if (f.due === 'week' && (t.status === 'done' || !t.due || daysLeft(t.due) > 7 || daysLeft(t.due) < 0)) return false
       if (q && !fold(`${t.title} ${t.description} ${t.standardCode}`).includes(q)) return false
       return true
     })
@@ -57,7 +57,7 @@ export default function Tasks({ query }) {
   }
 
   const exportXls = () =>
-    downloadExcel(`Cong-viec-TCCS-${new Date().toISOString().slice(0, 10)}`, {
+    downloadExcel(`Cong-viec-TCCS-${todayISO()}`, {
       title: 'DANH SÁCH CÔNG VIỆC TRIỂN KHAI TCCS 01:2026/BYT',
       subtitle: `Xuất ngày ${fmtDate(new Date().toISOString())} · ${list.length} công việc`,
       header: ['STT', 'Công việc', 'Tiêu chuẩn', 'Tiêu chí', 'Đơn vị', 'Người thực hiện', 'Bắt đầu', 'Hạn', 'Trạng thái', 'Tiến độ', 'Ưu tiên', 'Mô tả', 'Thuộc nhiệm vụ', 'Người theo dõi tiến độ'],

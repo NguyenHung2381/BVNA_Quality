@@ -34,7 +34,7 @@ export function missingOf(state, code, round = state.activeRoundId) {
   const target = targetOf(state, round)
   const out = []
   for (const [c, a] of assessOf(state, code, round)) {
-    const text = c.level <= target ? critMissing(a, state.documents) || UNIT_OPEN[state.work?.[critKey(code, c.no)]?.status] || (respOf(state, code, c.no).ackStatus === 'transfer' ? 'Khoa đã trả lại, chờ Phòng QLCL xử lý' : null) : null
+    const text = c.level <= target ? critMissing(a, state.documents, state.work?.[critKey(code, c.no)]) || UNIT_OPEN[state.work?.[critKey(code, c.no)]?.status] || (respOf(state, code, c.no).ackStatus === 'transfer' ? 'Khoa đã trả lại, chờ Phòng QLCL xử lý' : null) : null
     if (text) out.push({ no: c.no, text })
   }
   return out
@@ -50,7 +50,7 @@ export function sendable(state, u, code, round = state.activeRoundId) {
 export const hasParts = (d) => d?.status === 'partial' && Object.keys(d.parts).length > 0
 // Việc trong khoa chưa khép lại thì chưa gửi hồ sơ
 const UNIT_OPEN = { review: 'Minh chứng chờ trưởng khoa duyệt', returned: 'Đầu mối đang bổ sung theo yêu cầu trả lại' }
-function critMissing(a, documents) {
+function critMissing(a, documents, w) {
   if (!a?.result) return 'Chưa có kết quả'
   if (a.result === 'khongdat') return !a.gap?.trim() ? 'Chưa mô tả khoảng trống' : !riskOf(a.freq, a.impact) ? 'Chưa đánh giá nguy cơ' : null
   if (a.result !== 'dat') return null
@@ -58,7 +58,7 @@ function critMissing(a, documents) {
   if (a.method === 'tuanthu' && !a.sampleScope?.trim()) return 'Chưa ghi kỳ, khu vực, nhóm hồ sơ lấy mẫu'
   if (a.method === 'tuanthu' && a.sampleTotal < SAMPLE_MIN) return `Mới kiểm ${a.sampleTotal || 0} mẫu, cần tối thiểu ${SAMPLE_MIN}`
   if (a.sampleOk > a.sampleTotal) return 'Số mẫu đạt lớn hơn số mẫu đã kiểm'
-  return passBlock(a, documents)?.text || (hasBasis(a) ? null : 'Chưa ghi bằng chứng')
+  return passBlock(a, documents)?.text || (hasBasis(a, w) ? null : 'Chưa ghi bằng chứng')
 }
 
 // Quyết định khắc phục của Ban Giám đốc sau thẩm định: dossier.fixes = { [số tiêu chí]: true (khắc phục) | false (chưa khắc phục) }

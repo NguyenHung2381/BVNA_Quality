@@ -4,7 +4,7 @@ import { META, STANDARDS, critKey, phaseDue, phaseOf } from '../data/catalog.js'
 import { dossierOf, hasParts, lastIssues, targetOf, undecided } from './dossier.js'
 import { assignmentOf, canAssessCrit, canConfirmEffect, canReview, canSetLead } from './perm.js'
 import { ackDue, allCriteriaResp, leadScopes, leaderOf, needsAck, respOf, scopeLabel } from './resp.js'
-import { blank, critOf, todayISO, daysLeft, isOverdue, isScoring, fmtDate } from './rules.js'
+import { blank, critOf, dayOf, todayISO, daysLeft, hasBasis, isOverdue, isScoring, fmtDate, shiftDay } from './rules.js'
 import { remindersOf } from './remind.js'
 import { childrenOf, waitingDelegation } from './taskflow.js'
 import { canFillCheck, checkRows, checkStats } from './unitCheck.js'
@@ -48,6 +48,14 @@ export function workDue(state, code, no, r = respOf(state, code, no)) {
   const w = state.work?.[critKey(code, no)]
   if (w?.due || r.req.due) return { due: w?.due || r.req.due, fromPlan: false }
   return { due: stdDue(state, a, critOf(state.overrides, code, no).level), fromPlan: true }
+}
+
+// Hạn của việc khắc phục: hạn đề xuất khi chấm, rồi hạn của tiêu chí; đã qua cả hai thì lấy 30 ngày kể từ hôm nay
+export const FIX_DAYS = 30
+export function fixDue(state, code, no) {
+  const today = todayISO()
+  const x = state.assessments[state.activeRoundId]?.[critKey(code, no)]
+  return [x?.due, workDue(state, code, no).due].find((d) => d >= today) || shiftDay(today, FIX_DAYS)
 }
 
 // Trạng thái thực hiện của 1 tiêu chí đã phân giải phân công (r từ resolveResp / allCriteriaResp)
@@ -113,7 +121,7 @@ export function allWork(state) {
     const status = workStatus(state, c.code, c.no, c, open.length)
     const { due, fromPlan } = workDue(state, c.code, c.no, c)
     const { applicable } = assignmentOf(state, c.code)
-    const evidence = !!(a.evidence?.trim() || a.docIds?.length || w.evidence?.trim() || w.report?.proofs?.length)
+    const evidence = hasBasis(a, w)
     const st = WORK[status].step
     return {
       ...c,
@@ -251,7 +259,7 @@ export function escalations(state, list = allWork(state)) {
       })
     }
     if (c.w.blocker && !workDone(c.status)) {
-      const days = Math.max(0, -daysLeft(c.w.blocker.at.slice(0, 10)))
+      const days = Math.max(0, -daysLeft(dayOf(c.w.blocker.at)))
       out.push({
         kind: 'blocker',
         key: c.key + '!b',
@@ -259,7 +267,7 @@ export function escalations(state, list = allWork(state)) {
         title: `Vướng mắc ${c.code} · tiêu chí ${c.no}: ${c.w.blocker.text}`,
         unit: c.lead,
         person: c.w.blocker.by,
-        due: c.w.blocker.at.slice(0, 10),
+        due: dayOf(c.w.blocker.at),
         days,
         level: days > 7 ? 3 : 2,
         status: 'Báo vướng mắc',
@@ -340,7 +348,7 @@ export function alertsFor(state, me, all = allWork(state)) {
   // việc của chính mình
   for (const t of state.tasks.filter((t) => t.assigneeId === me.id && t.status !== 'done')) {
     if (isOverdue(t)) push('critical', `Quá hạn: ${t.title}`, `Hạn ${fmtDate(t.due)}`, `/tasks?open=${t.id}`)
-    else if (daysLeft(t.due) <= 7) push('warning', `Sắp đến hạn: ${t.title}`, `Còn ${daysLeft(t.due)} ngày`, `/tasks?open=${t.id}`)
+    else if (t.due && daysLeft(t.due) <= 7) push('warning', `Sắp đến hạn: ${t.title}`, `Còn ${daysLeft(t.due)} ngày`, `/tasks?open=${t.id}`)
   }
   for (const t of state.tasks.filter((t) => t.assigneeId === me.id && t.remind && t.status !== 'done'))
     push('warning', `Được nhắc tiến độ: ${t.title}`, t.remind.text || `${state.people.find((p) => p.id === t.remind.by)?.name || ''}, ${fmtDate(t.remind.at)}`, `/tasks?open=${t.id}`)
@@ -348,7 +356,7 @@ export function alertsFor(state, me, all = allWork(state)) {
   const tracked = state.tasks.filter((t) => t.parentId && t.trackerId === me.id && t.assigneeId !== me.id && t.status !== 'done')
   const trackedLate = tracked.filter(isOverdue)
   if (trackedLate.length) push('critical', `${trackedLate.length} việc bạn theo dõi đã quá hạn`, 'Nhắc người thực hiện', '/me?tab=track')
-  const trackedSoon = tracked.filter((t) => !isOverdue(t) && t.status !== 'review' && daysLeft(t.due) <= 7)
+  const trackedSoon = tracked.filter((t) => !isOverdue(t) && t.status !== 'review' && t.due && daysLeft(t.due) <= 7)
   if (trackedSoon.length) push('warning', `${trackedSoon.length} việc bạn theo dõi đến hạn trong 7 ngày`, '', '/me?tab=track')
   const mine = list.filter((c) => c.focal === me.id && !workDone(c.status))
   const back = mine.filter((c) => c.status === 'returned')

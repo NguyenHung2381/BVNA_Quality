@@ -3,7 +3,7 @@ import { lazy, Suspense, useRef, useState } from 'react'
 import { Upload, Link2, FileText, StickyNote, Plus, Pencil, ChevronUp, X, Paperclip, ExternalLink } from 'lucide-react'
 import { useStore, uid, personName } from '../store'
 import { docIssues, fmtDate, todayISO } from '../lib/rules'
-import { PROOF_KINDS, fileIdsOf, fmtSize, hasReport, proofTitle, richOf, safeUrl } from '../lib/report'
+import { PROOF_KINDS, badLink, fileIdsOf, fmtSize, hasReport, proofTitle, richOf, safeUrl } from '../lib/report'
 import { MAX_FILE, deleteFiles, openFile, putFiles } from '../lib/files'
 import { ask, DateInput, Field, FileInput, flip, Select } from './ui'
 
@@ -94,7 +94,7 @@ export function ReportForm({ value: r, onChange, code, resultLabel = 'Kết qu�
         {r.proofs.length > 0 && (
           <div className="rp-proofs">
             {r.proofs.map((p, i) => {
-              const badUrl = p.type === 'link' && p.url?.trim() && !safeUrl(p.url)
+              const badUrl = badLink(p)
               const expanded = open.has(p.id)
               return (
                 <div key={p.id} className="rp-proof" role="group" aria-label={`Minh chứng ${i + 1}`}>
@@ -113,7 +113,7 @@ export function ReportForm({ value: r, onChange, code, resultLabel = 'Kết qu�
                   {expanded && (
                     <div className="rp-proof-edit">
                       {p.type === 'link' && (
-                        <input value={p.url} aria-label="Đường dẫn" aria-invalid={!!badUrl} onChange={(e) => patchIn('proofs', p.id, { url: e.target.value })} placeholder="Dán đường dẫn Google Drive, trang nội bộ…" autoFocus={!p.url} />
+                        <input value={p.url} aria-label="Đường dẫn" aria-invalid={badUrl} onChange={(e) => patchIn('proofs', p.id, { url: e.target.value })} placeholder="Dán đường dẫn Google Drive, trang nội bộ…" autoFocus={!p.url} />
                       )}
                       {p.type !== 'doc' && (
                         <div className="rp-proof-row">

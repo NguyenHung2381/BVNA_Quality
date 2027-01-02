@@ -1,5 +1,5 @@
-import { Fragment, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, Check, Target, Users, HandHelping, Hourglass, Inbox, FileSpreadsheet, CalendarClock } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Check, Users, FileSpreadsheet, CalendarClock } from 'lucide-react'
 import { useStore, useMe, canViewAll, canManageScope, isUnitHead, unitName, personName, ROLES, assignmentOf } from '../store'
 import { STANDARDS, phaseOf, fold } from '../data/catalog'
 import { isUnsent, leadScopes, needsAck, networkOf, resolveResp, respAt, levelKey, critRespKey, scopeLabel, supportScopes } from '../lib/resp'
@@ -17,10 +17,12 @@ export default function UnitSpace({ query }) {
   const { state, api } = useStore()
   const me = useMe()
   const viewAll = canViewAll(me)
-  const [pick, setPick] = useState(query?.get('u') || '')
-  const unit = (viewAll && pick) || me.unitId
+  const unit = (viewAll && query.get('u')) || me.unitId
   const canEdit = canManageScope(me, unit)
-  const [tab, setTab] = useState(query?.get('tab') || 'lead')
+  const tab = query.get('tab') || 'lead'
+  // Khoa, thẻ đang xem nằm ở địa chỉ nên bấm thông báo, liên kết là đổi theo. replace: nút Quay lại vẫn rời trang
+  const view = (u, k) => window.location.replace(`#/unit?${u === me.unitId ? '' : `u=${u}&`}tab=${k}`)
+  const setTab = (k) => view(unit, k)
   const [onlyGap, setOnlyGap] = useState(false)
   const [wf, setWf] = useState('')
   const [modal, setModal] = useState(null)
@@ -28,6 +30,33 @@ export default function UnitSpace({ query }) {
   const [open, setOpen] = useState(() => new Set())
   const [sel, setSel] = useState(() => new Set())
   const [bulkFocal, setBulkFocal] = useState('')
+  // tiêu chí, người đã chọn là của khoa đang xem: đổi khoa thì bỏ, tránh gán người của khoa khác
+  const [selUnit, setSelUnit] = useState(unit)
+  if (selUnit !== unit) {
+    setSelUnit(unit)
+    setSel(new Set())
+    setBulkFocal('')
+  }
+  // còn phân công chưa chốt thì thẻ nằm dưới màn hình: kéo tới để thấy phần vừa mở
+  const bar = useRef(null)
+  const reveal = () =>
+    requestAnimationFrame(() => {
+      const r = bar.current?.getBoundingClientRect()
+      if (r && (r.top < 0 || r.bottom > window.innerHeight - 200)) bar.current.scrollIntoView()
+    })
+  useEffect(() => {
+    if (query.get('tab')) reveal()
+  }, [query.get('tab')])
+  const show = (k) => {
+    setTab(k)
+    reveal()
+  }
+  const showLead = (gap) => {
+    setOnlyGap(gap)
+    setWf('')
+    setQ('')
+    show('lead')
+  }
 
   const crits = useMemo(() => allWork(state), [state])
   const mine = crits.filter((c) => c.lead === unit && c.applicable)
@@ -42,6 +71,7 @@ export default function UnitSpace({ query }) {
   const withFocal = mine.filter((c) => c.focal).length
   const supIn = (state.support || []).filter((x) => x.toUnit === unit)
   const supOut = (state.support || []).filter((x) => x.fromUnit === unit)
+  const [openIn, openOut] = [supIn, supOut].map((l) => l.filter(supportOpen).length)
   const waiting = waitingDelegation(state, unit)
   const assigned = state.tasks
     .filter((t) => t.unitId === unit && !t.parentId && (isHeadTask(state, t) || childrenOf(state.tasks, t.id).length))
@@ -57,7 +87,7 @@ export default function UnitSpace({ query }) {
 
   const qq = fold(q.trim())
   const shown = mine.filter(
-    (c) => (!onlyGap || !c.focal) && (!wf || (wf === 'overdue' ? c.overdue : c.status === wf)) && (!qq || fold(`${c.code} ${c.std.title} ${c.no} ${c.text}`).includes(qq)),
+    (c) => (!onlyGap || !c.focal) && (!wf || (wf === 'overdue' ? c.overdue : c.status === wf)) && (!qq || `${c.code}.${c.no}`.startsWith(qq) || fold(`${c.code} ${c.std.title} ${c.no} ${c.text}`).includes(qq)),
   )
   const stds = STANDARDS.filter((s) => shown.some((c) => c.code === s.code))
 
@@ -94,15 +124,14 @@ export default function UnitSpace({ query }) {
       <div className="page-head">
         <div>
           <h1>Không gian khoa: {unitName(state, unit)}</h1>
-          <div className="muted">Mục tiêu khoa chủ trì, việc được nhờ hỗ trợ và ai trong khoa đang giữ việc gì. Trưởng khoa chỉ định đầu mối cho từng mục tiêu tại đây.</div>
-          <div className="small">
+          <div className="muted">
             Đầu mối trực tiếp (Mạng lưới QLCL): {contact ? <b>{[contact.name, contact.phone].filter(Boolean).join(' · ')}</b> : <span className="tone-text-warning-ink">chưa có</span>}{' '}
             {canEdit && <a href="#/network">{contact ? 'Đổi' : 'Chỉ định'}</a>}
           </div>
         </div>
         <div className="head-actions">
           {viewAll && (
-            <Select value={unit} onChange={(e) => (setPick(e.target.value), setSel(new Set()))}>
+            <Select aria-label="Khoa đang xem" value={unit} onChange={(e) => view(e.target.value, tab)}>
               <Options items={state.units} />
             </Select>
           )}
@@ -112,47 +141,53 @@ export default function UnitSpace({ query }) {
         </div>
       </div>
 
-      <div className="stats five">
+      <div className="stats">
         <Stat
           label="Mục tiêu chủ trì"
           value={mine.length}
           sub={`thuộc ${new Set(mine.map((c) => c.code)).size} tiêu chuẩn`}
-          icon={Target}
-          tone="blue"
-          onClick={() => setTab('lead')}
+          onClick={() => showLead(false)}
         />
         <Stat
           label="Đã có đầu mối"
           value={`${withFocal}/${mine.length}`}
-          sub={mine.length ? `${Math.round((withFocal / mine.length) * 100)}% mục tiêu` : '—'}
-          icon={Users}
+          sub={!mine.length ? '—' : withFocal < mine.length ? `bấm để xem ${mine.length - withFocal} mục tiêu chưa có` : '100% mục tiêu'}
           tone={withFocal === mine.length && mine.length ? 'good' : 'warning-ink'}
-          onClick={() => (setTab('lead'), setOnlyGap(true))}
+          onClick={() => showLead(withFocal < mine.length)}
         />
         <Stat
           label="Cần xử lý"
           value={todoN}
-          sub={`${todo.review.length} chờ duyệt · ${todo.inbox.length} yêu cầu mới · ${todo.esc.length} quá hạn · ${waiting.length} chưa phân công`}
-          icon={Inbox}
+          sub={
+            [
+              [todo.review.length, 'chờ duyệt'],
+              [todo.inbox.length, 'yêu cầu mới'],
+              [todo.blockers.length, 'vướng mắc'],
+              [todo.esc.length, 'quá hạn'],
+              [todo.rejected.length, 'yêu cầu bị từ chối'],
+              [waiting.length, 'chưa phân công'],
+            ]
+              .filter(([n]) => n)
+              .map((x) => x.join(' '))
+              .join(' · ') || 'không có việc'
+          }
           tone={todoN ? 'warning-ink' : 'muted'}
-          onClick={() => setTab('todo')}
+          onClick={() => show('todo')}
         />
-        <Stat label="Chờ khoa xác nhận" value={toAccept.length} sub="nhận hoặc trả lại" icon={Hourglass} tone={toAccept.length ? 'warning-ink' : 'muted'} />
+        <Stat label="Chờ khoa xác nhận" value={toAccept.length} sub="nhận hoặc trả lại" tone={toAccept.length ? 'warning-ink' : 'muted'} />
         <Stat
-          label="Được nhờ hỗ trợ"
-          value={supIn.filter(supportOpen).length}
-          sub={`yêu cầu đang mở · ${supported.length} tiêu chí theo phân công`}
-          icon={HandHelping}
-          tone="muted"
-          onClick={() => setTab('support')}
+          label="Yêu cầu hỗ trợ đang mở"
+          value={openIn + openOut}
+          sub={`khoa được nhờ ${openIn} · khoa đã nhờ ${openOut}`}
+          onClick={() => show('support')}
         />
       </div>
 
       {toConfirm.length > 0 && (
         <section className="card">
           <div className="card-head">
-            <h3>Cần xác nhận ({toConfirm.length})</h3>
-            {canEdit && toAccept.length > 0 && (
+            <h3>Phân công chưa chốt ({toConfirm.length})</h3>
+            {isUnitHead(me, { lead: unit }) && toAccept.length > 0 && (
               <button className="btn sm primary" onClick={() => api.ackResp(toAccept, 'accepted')}>
                 <Check size={14} /> Nhận tất cả {toAccept.length} phạm vi
               </button>
@@ -179,7 +214,7 @@ export default function UnitSpace({ query }) {
       {supScopes.length > 0 && (
         <section className="card">
           <div className="card-head">
-            <h3>Được phân công hỗ trợ, cần xác nhận ({supScopes.length})</h3>
+            <h3>Phân công hỗ trợ chưa chốt ({supScopes.length})</h3>
             {isUnitHead(me, { lead: unit }) && supWait.length > 0 && (
               <button className="btn sm primary" onClick={() => api.ackSupport(supWait, 'accepted')}>
                 <Check size={14} /> Nhận tất cả {supWait.length} phạm vi
@@ -203,17 +238,19 @@ export default function UnitSpace({ query }) {
         </section>
       )}
 
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        items={[
-          ['todo', 'Cần xử lý', todoN],
-          ['assigned', 'Nhiệm vụ được giao', assigned.filter((t) => t.status !== 'done').length],
-          ['lead', 'Chủ trì', mine.length],
-          ['support', 'Hỗ trợ', supIn.filter(supportOpen).length + supOut.filter(supportOpen).length],
-          ['staff', 'Nhân sự', staff.length],
-        ]}
-      />
+      <div ref={bar} className="unit-tabs">
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          items={[
+            ['todo', 'Cần xử lý', todoN],
+            ['assigned', 'Nhiệm vụ được giao', assigned.filter((t) => t.status !== 'done').length],
+            ['lead', 'Chủ trì', mine.length],
+            ['support', 'Hỗ trợ', openIn + openOut],
+            ['staff', 'Nhân sự', staff.length],
+          ]}
+        />
+      </div>
 
       {tab === 'lead' && (
         <>
@@ -239,7 +276,7 @@ export default function UnitSpace({ query }) {
           {canEdit && sel.size > 0 && (
             <div className="bulk-bar card">
               <b>Đã chọn {sel.size} tiêu chí</b>
-              <Select value={bulkFocal} onChange={(e) => setBulkFocal(e.target.value)}>
+              <Select aria-label="Người đầu mối" value={bulkFocal} onChange={(e) => setBulkFocal(e.target.value)}>
                 <option value="">Gán đầu mối…</option>
                 <Options items={staff} />
               </Select>
@@ -534,7 +571,7 @@ export default function UnitSpace({ query }) {
           {mine.length - withFocal > 0 && (
             <div className="banner inline">
               <Users size={16} /> Còn {mine.length - withFocal} mục tiêu chưa có đầu mối.{' '}
-              <button className="link-btn" onClick={() => (setTab('lead'), setOnlyGap(true))}>
+              <button className="link-btn" onClick={() => showLead(true)}>
                 Chỉ định ngay →
               </button>
             </div>

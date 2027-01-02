@@ -2,18 +2,25 @@
 import { isDeepStrictEqual } from 'node:util'
 import { STD_BY_CODE } from '../frontend/src/data/catalog.js'
 import {
-  canApproveCrit, canAssess, canAssessCrit, canAssignTo, canCancelSupport, canCloseTask, canConfirmEffect, canDelegate, canEditTask, canFinishSupport, canHandleSupport,
-  PERMS, canGrant, isUnitHead, canManageAll, canManageNetwork, canManageOrg, canManagePerson, canManageScope, canRequestSupport, canReview, canSetLead, canWorkCrit, effectBlock, isLocked,
+  canApproveCrit, canAssess, canAssessCrit, canAssignTo, canCancelSupport, canCloseTask, canConfirmEffect, canDelegate, canDeleteDoc, canEditTask, canFinishSupport, canHandleSupport,
+  PERMS, canGrant, isOrdered, isUnitHead, canManageAll, canManageNetwork, canManageOrg, canManagePerson, canManageScope, canRequestSupport, canReview, canSetLead, canWorkCrit, effectBlock, isLocked,
 } from '../frontend/src/lib/perm.js'
 import { isList, splitAssessment } from '../frontend/src/lib/records.js'
 import { critRespKey, isUnsent, leaderOf, leadersOf, levelKey, parseKey, respAt as resolve } from '../frontend/src/lib/resp.js'
 import { frozenRounds, nextNo } from '../frontend/src/lib/criteria.js'
-import { actionOf, applyDossier, dossierActions, dossierBlock, roundBlock } from '../frontend/src/lib/dossier.js'
+import { canAgree, canCoop, canDecide, isCheckLocked, isPaired, isResultLocked, PAIRED_NOTE } from '../frontend/src/lib/coop.js'
+import { actionOf, applyDossier, dossierActions, dossierBlock, isReturn, roundBlock, scopeLocked } from '../frontend/src/lib/dossier.js'
+import { flowIssues, flowOf, linkOf, swapBlock } from '../frontend/src/lib/flow.js'
 import { metricIssues } from '../frontend/src/lib/metrics.js'
 import { canHandleReminder, remindersOf } from '../frontend/src/lib/remind.js'
-import { RESULTS, allCrits, critOf, isScoring, passBlock, passIssue, settle } from '../frontend/src/lib/rules.js'
-import { closeBlock, descendantsOf, givenSteps, untouched } from '../frontend/src/lib/taskflow.js'
+import { docUses, reportBlock } from '../frontend/src/lib/report.js'
+import { isOwnMilestone } from '../frontend/src/lib/roadmap.js'
+import { RESULTS, allCrits, critOf, isScoring, passBlock, settle, todayISO } from '../frontend/src/lib/rules.js'
+import { descendantsOf, givenSteps, submitBlock, untouched } from '../frontend/src/lib/taskflow.js'
+import { contactBlock } from '../frontend/src/lib/username.js'
+import { fixLimitBlock } from '../frontend/src/lib/work.js'
 import { canFillCheck, parseCheck } from '../frontend/src/lib/unitCheck.js'
+import { shapeIssue } from './shape.js'
 
 export class HttpError extends Error {
   constructor(status, message, extra) {
@@ -33,7 +40,7 @@ function validKey(state, key, scopes) {
   if (p.scope === 'level') return [1, 2, 3].includes(p.level) && key === levelKey(p.code, p.level)
   return key === p.code
 }
-const KEY_SCOPES = { dossiers: ['std'], unitChecks: ['std'], overrides: ['std'], resp: ['std', 'level', 'crit'], work: ['crit'], assessments: ['crit'] }
+const KEY_SCOPES = { dossiers: ['std'], unitChecks: ['std'], coop: ['std'], overrides: ['std'], resp: ['std', 'level', 'crit'], work: ['crit'], assessments: ['crit'] }
 
 const ancestors = (state, t) => {
   const p = t.parentId && state.tasks.find((x) => x.id === t.parentId)
@@ -48,8 +55,11 @@ function taskAllowed(state, u, old, next) {
   if (!old) {
     const parent = next.parentId && state.tasks.find((t) => t.id === next.parentId)
     const support = next.supportId && state.support.find((q) => q.id === next.supportId)
-    // tạo việc khắc phục từ tiêu chí Không đạt của tiêu chuẩn khoa mình chủ trì
-    const gap = STD_BY_CODE[next.standardCode] && state.rounds.some((r) => canAssess({ ...state, activeRoundId: r.id }, u, next.standardCode)) && next.unitId === u.unitId
+    // tạo việc khắc phục từ tiêu chí Không đạt của tiêu chuẩn khoa mình chủ trì: giao trong khoa, hoặc cho đầu mối, người phụ trách đã ghi ở tiêu chí
+    const gap =
+      STD_BY_CODE[next.standardCode] && state.rounds.some((r) => canAssess({ ...state, activeRoundId: r.id }, u, next.standardCode)) && next.unitId === u.unitId &&
+      (state.people.some((p) => p.id === next.assigneeId && p.unitId === u.unitId) ||
+        (next.criteria || []).map((no) => critRespKey(next.standardCode, no)).some((k) => resolve(state, k).focal === next.assigneeId || state.rounds.some((r) => isScoring(r) && state.assessments[r.id]?.[k]?.ownerId === next.assigneeId)))
     return (
       next.createdBy === u.id &&
       (!next.assigneeId || gap || canAssignTo(state, u, next.assigneeId)) &&
@@ -65,11 +75,7 @@ function taskAllowed(state, u, old, next) {
   let f = changedFields(old, next)
   // đơn vị gửi hủy yêu cầu hỗ trợ: đóng việc đã giao, không đụng kết quả người làm đã ghi
   if (dropping && support.status === 'accepted' && next.status === 'done' && only(f, ['status', 'progress', 'doneAt', 'updatedAt', 'comments']) && appended(old.comments, next.comments, u)) return true
-  if (only(f, ['comments'])) {
-    const before = old.comments || []
-    const after = next.comments || []
-    if (isDeepStrictEqual(after.slice(0, before.length), before) && after.slice(before.length).every((c) => c.by === u.id)) return true
-  }
+  if (only(f, ['comments'])) return true // checkTask đã xét
   if (f.includes('trackerId')) {
     if (![old, ...up].some((t) => canDelegate(state, u, t))) return false
     f = f.filter((k) => k !== 'trackerId')
@@ -101,6 +107,7 @@ function supportAllowed(state, u, old, next) {
   if (next.arbitrated && !old.arbitrated) return false
   if (f.includes('assigneeId') && next.status !== 'accepted') return false
   if (!f.includes('status')) return false
+  if (next.status === 'rejected' && old.arbitrated) deny('Phòng QLCL đã yêu cầu thực hiện nên khoa không từ chối lại được')
   if (next.status === 'accepted' || next.status === 'rejected') return old.status === 'sent' && canHandleSupport(u, old)
   // việc của yêu cầu đã được nghiệm thu thì yêu cầu hoàn thành theo
   if (next.status === 'done') return old.status === 'accepted' && (canFinishSupport(u, old) || state.tasks.some((t) => t.supportId === old.id && t.status === 'done'))
@@ -112,7 +119,7 @@ function workAllowed(state, u, old, next, key) {
   const r = resolve(state, key)
   const f = changedFields(old, next)
   // thẩm định viên trả hồ sơ: tiêu chí cần bổ sung quay về đầu mối
-  if (next.status === 'returned' && !next.direct && only(f, ['status', 'note', 'history', 'updatedAt', 'updatedBy', 'direct']) && appended(old?.history, next.history, u) && state.rounds.some((x) => dossierActions(state, u, parseKey(key).code, x.id).some((a) => a === 'return' || a === 'bounce'))) return true
+  if (next.status === 'returned' && !next.direct && only(f, ['status', 'note', 'history', 'updatedAt', 'updatedBy', 'direct']) && appended(old?.history, next.history, u) && state.rounds.some((x) => dossierActions(state, u, parseKey(key).code, x.id).some((a) => isReturn(state, a, x.id)))) return true
   if (only(f, ['blocker', 'updatedAt', 'updatedBy']) && !next.blocker && old?.blocker?.by === u.id) return true
   if (!canWorkCrit(u, r)) return false
   const approver = canApproveCrit(u, r)
@@ -155,12 +162,14 @@ const RULES = {
   tasks: taskAllowed,
   support: supportAllowed,
   documents: (state, u, old, next) =>
-    old ? (old.unitId === u.unitId || old.createdBy === u.id) && (!next || next.createdBy === old.createdBy) : next.createdBy === u.id,
+    // đổi văn bản đã ban hành về dự thảo phải giữ bản cũ ở versions, không thì xóa được
+    !next ? canDeleteDoc(u, old) : old ? (canDeleteDoc(u, old) || !canDeleteDoc(u, next)) && (old.unitId === u.unitId || old.createdBy === u.id) && next.createdBy === old.createdBy : next.createdBy === u.id,
   // đơn vị nguồn nhập và xác nhận số liệu của mình
   metrics: (state, u, old, next) => (old ? old.createdBy === u.id || canManageScope(u, old.unitId) : next.createdBy === u.id) && (!next || !old || next.createdBy === old.createdBy),
   dossiers: () => true, // checkDossier đã xét
   reminders: () => true, // checkReminder đã xét
   unitChecks: () => true, // checkUnitCheck đã xét
+  coop: () => true, // checkCoop đã xét
   reports: () => false,
   units: (state, u, old, next, id) => !!old && !!next && only(changedFields(old, next), ['network']) && canManageNetwork(u, id),
   rounds: () => false,
@@ -173,7 +182,7 @@ const REVIEW = {
     if (!old || !next) return false
     const f = changedFields(old, next)
     // xác nhận chưa hiệu quả thì mở lại việc, kéo theo tiến độ của nhiệm vụ cấp trên
-    if (!f.includes('capa')) return only(f, ['progress', 'status', 'updatedAt']) && (!f.includes('status') || next.status === 'doing') && descendantsOf(state.tasks, old.id).some((t) => canConfirmEffect(u, t))
+    if (!f.includes('capa')) return only(f, ['progress', 'status', 'updatedAt']) && (!f.includes('status') || next.status === 'doing') && descendantsOf(state.tasks, old.id).some((t) => canConfirmEffect(state.tasks, u, t))
     return only(changedFields(old.capa, next.capa), ['effects']) && only(f, ['capa', 'updatedAt', ...(next.capa?.effects?.at(-1)?.ok ? [] : ['status', 'due', 'returned', 'doneAt', 'history', 'progress'])]) && (!f.includes('status') || next.status === 'doing')
   },
 }
@@ -184,6 +193,7 @@ const FULL = {
   units: canManageOrg,
   overrides: canSetLead,
   resp: canSetLead,
+  tasks: (u, old) => canManageAll(u) && (!old || canCloseTask(u, old)), // việc người khác giao cho mình thì chỉ cập nhật tiến độ như mọi người làm
 }
 
 const bad = (message) => {
@@ -197,6 +207,11 @@ const appended = (old, next, u) => {
   const [a, b] = [old || [], next || []]
   return b.length === a.length + 1 && isDeepStrictEqual(b.slice(0, -1), a) && b.at(-1).by === u.id ? b.at(-1) : null
 }
+// Các dòng cũ giữ nguyên, dòng mới do chính người đang thao tác ghi
+const extended = (old, next, u) => isDeepStrictEqual((next || []).slice(0, (old || []).length), old || []) && (next || []).slice((old || []).length).every((x) => x.by === u.id)
+
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x)
+const isDate = (x) => typeof x === 'string' && !Number.isNaN(Date.parse(x))
 
 function checkAssessment(state, u, round, key, old, next) {
   const { code } = parseKey(key)
@@ -208,7 +223,15 @@ function checkAssessment(state, u, round, key, old, next) {
   const f = changedFields(old, next)
   if (next && f.some((k) => k === 'verifiedBy' || k === 'verifiedAt')) deny('Thẩm định ở hồ sơ tiêu chuẩn, không thẩm định từng tiêu chí')
   if (isLocked(state, code, round, parseKey(key).no)) deny(`Hồ sơ ${code} đã gửi thẩm định, chỉ sửa được khi bị trả bổ sung`)
+  if (!next?.result && isPaired(state, code, parseKey(key).no, round)) deny(PAIRED_NOTE)
   if (!next) return
+  if (f.includes('decided')) {
+    // quyết định của Phòng QLCL khi hai khoa lệch nhau; khoa chấm lại thì quyết định cũ tự hết hiệu lực nên không cần xóa
+    const d = next.decided
+    if (u.role !== 'admin') deny('Chỉ Phòng QLCL quyết định khi kết quả hai khoa lệch nhau')
+    if (!canDecide(state, u, code, parseKey(key).no, round)) bad(`Tiêu chí ${key} không có kết quả lệch nhau cần quyết định`)
+    if (!d || !only(Object.keys(d), ['result', 'note', 'by', 'at']) || typeof d.note !== 'string' || !d.note.trim() || d.by !== u.id || !isDate(d.at) || !d.result || d.result !== next.result) bad('Quyết định phải ghi lý do, người quyết định và trùng kết quả của tiêu chí')
+  }
   if (next.result != null && !Object.hasOwn(RESULTS, next.result)) bad(`Kết quả tiêu chí ${key} không hợp lệ. Tiêu chí không áp dụng thì ghi ở Bộ tiêu chí`)
   const block = next.result === 'dat' && passBlock(next, state.documents)
   if (block) bad(`${key}: ${block.text}`)
@@ -248,6 +271,17 @@ function checkSupportAck(state, u, key, old, next) {
   }
 }
 
+const checkUnits = (state, ids) => ids.every((id) => !id || state.units.some((x) => x.id === id)) || bad('Đơn vị không tồn tại')
+// Khoa, đầu mối của phân công phải có thật. Chỉ xét phần vừa ghi, để phân công cũ có khoa đã bỏ vẫn sửa được chỗ khác
+function checkAssigned(state, collection, key, old, next) {
+  const f = changedFields(old, next)
+  const units = collection === 'resp' ? 'support' : 'coop'
+  checkUnits(state, [f.includes('lead') && next.lead, ...(next[units] || []).filter((x) => !old?.[units]?.includes(x))])
+  if (!next.focal || !(f.includes('focal') || f.includes('lead'))) return
+  const { lead } = resolve({ ...state, resp: { ...state.resp, [key]: next } }, key)
+  if (!state.people.some((p) => p.id === next.focal && p.unitId === lead)) bad('Đầu mối phải là người của khoa chủ trì')
+}
+
 // QLCL gửi → khoa nhận hoặc trả lại kèm lý do → QLCL chuyển khoa khác hoặc giữ nguyên kèm lý do → khoa nhận
 function checkResp(state, u, key, old, next) {
   const f = changedFields(old, next)
@@ -264,6 +298,7 @@ function checkResp(state, u, key, old, next) {
     if (!canSetLead(u)) deny('Chỉ Phòng QLCL giữ nguyên phân công')
     if (r.ackStatus !== 'transfer' || !a.kept) bad('Khoa chưa trả lại phần này')
   } else if (['accepted', 'transfer'].includes(a.status)) {
+    if (!isUnitHead(u, r)) deny('Chỉ trưởng đơn vị chủ trì nhận hoặc trả lại phân công')
     if (!r.ack && !r.sent) bad('Phòng QLCL chưa gửi phân công này')
     if (r.ack?.kept && a.status === 'transfer') deny('Phòng QLCL đã giữ nguyên phân công, khoa không trả lại lần nữa')
     if (r.ack?.kept && !a.kept) bad('Phải giữ quyết định của Phòng QLCL')
@@ -273,12 +308,27 @@ function checkResp(state, u, key, old, next) {
 function checkDossier(state, u, id, old, next) {
   const [round, code] = splitAssessment(id)
   // xóa kỳ thì kỳ đã bị gỡ trước, hồ sơ xóa theo sau
-  if (!next) return canManageAll(u) || deny('Không được xóa hồ sơ')
-  if (!state.rounds.some((r) => r.id === round)) bad('Kỳ đánh giá không tồn tại')
-  const action = actionOf(old, next)
+  const exists = state.rounds.some((r) => r.id === round)
+  if (!next) return (!exists && canManageAll(u)) || deny('Không được xóa hồ sơ')
+  if (!exists) bad('Kỳ đánh giá không tồn tại')
+  // hồ sơ đi theo quy trình tự thiết kế: thao tác ghi trong dòng lịch sử mới
+  const flow = flowOf(state, round)
+  const last = next.history?.at?.(-1)
+  const custom = typeof last?.action === 'string' && !!flow && (last.action === 'vote' || !!linkOf(flow, last.action))
+  const action = custom ? last.action : actionOf(old, next)
+  // không ghi rõ thao tác thì không tính lại được bước, tuyệt đối không cho đi nhánh kiểm tra thường bên dưới
+  if (flow && ['submit', 'vote'].includes(action) && !custom) bad('Kỳ này có quy trình xét duyệt riêng, hãy tải lại trang rồi gửi lại')
   if (!action || !dossierActions(state, u, code, round).includes(action)) deny(`Bạn không được chuyển hồ sơ ${code} sang bước này`)
   const h = appended(old?.history, next.history, u)
-  if (!h || h.status !== (['assign', 'fix', 'bounce'].includes(action) ? action : next.status)) bad('Lịch sử hồ sơ không hợp lệ')
+  if (!h || h.status !== (['assign', 'fix', 'bounce', 'vote'].includes(action) ? action : next.status)) bad('Lịch sử hồ sơ không hợp lệ')
+  if (custom) {
+    // votes, moved và bước mới đều tính lại từ dòng lịch sử, không lấy theo bản gửi lên
+    if (Number.isNaN(Date.parse(h.at)) || (h.note != null && typeof h.note !== 'string')) bad('Lịch sử hồ sơ không hợp lệ')
+    if (h.issues && !(Array.isArray(h.issues) && h.issues.every((x) => x?.reason?.trim?.() && critOf(state.overrides, code, x.no)))) bad('Nội dung cần bổ sung phải có mã tiêu chí và lý do')
+    if (!isDeepStrictEqual(next, JSON.parse(JSON.stringify(applyDossier(state, u, code, action, h, h.at, round))))) bad('Hồ sơ có thay đổi không hợp lệ')
+    const block = dossierBlock(state, code, action, h, round)
+    return block && bad(block)
+  }
   const allowed = { submit: ['version', 'submittedBy', 'submittedAt', 'fixes'], fix: ['fixes'], assign: ['reviewerId', 'reviewDue'], start: ['reviewerId'], send: ['parts'], bounce: ['parts'], return: ['parts'], reopen: ['parts'] }[action] || []
   if (!only(changedFields(old, next), ['status', 'history', ...allowed])) bad('Hồ sơ có thay đổi không hợp lệ')
   if (action === 'submit' && (next.submittedBy !== u.id || next.version !== (old?.version || 0) + 1)) bad('Người gửi hoặc phiên bản không đúng')
@@ -300,9 +350,9 @@ function checkUnitCheck(state, u, id, old, next) {
   if (r.kind === 'assign' || r.status === 'closed') deny(`Kỳ "${r.name}" ${r.status === 'closed' ? 'đã khóa' : 'không chấm điểm'}`)
   if (!state.units.some((x) => x.id === unit)) bad('Đơn vị không tồn tại')
   const [a, b] = [old?.items || {}, next?.items || {}]
-  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x)
   if (next && (!only(Object.keys(next), ['items']) || !isObj(next.items) || !Object.keys(b).length || !Object.values(b).every(isObj))) bad('Nội dung tự đánh giá không hợp lệ')
   for (const no of changedFields(a, b)) {
+    if (isCheckLocked(state, unit, code, Number(no), round)) deny(`Hồ sơ ${code} đã gửi thẩm định, không sửa được kết quả chấm độc lập của tiêu chí ${code}.${no}`)
     if (!a[no] || !b[no]) {
       if (!canSetLead(u)) deny('Chỉ người có quyền phân công được thêm, bớt tiêu chí của khoa')
       if (b[no] && (Object.keys(b[no]).length || !allCrits(STD_BY_CODE[code], state.overrides).some((c) => String(c.no) === no))) bad(`Tiêu chí ${code}.${no} không hợp lệ`)
@@ -311,17 +361,64 @@ function checkUnitCheck(state, u, id, old, next) {
     if (!canFillCheck(u, unit)) deny('Bạn chỉ tự đánh giá được cho đơn vị của mình')
     if (!isScoring(r)) deny(`Kỳ "${r.name}" chưa mở`)
     const { result, note, by } = b[no]
+    if (result !== a[no].result && isResultLocked(state, unit, code, Number(no), round)) deny(`Hai khoa đã chấm xong tiêu chí ${code}.${no} nên điểm đã khóa. Chấm nhầm thì báo Phòng QLCL`)
     if (!only(changedFields(a[no], b[no]), ['result', 'note', 'by', 'at']) || (result != null && !Object.hasOwn(RESULTS, result)) || (note != null && typeof note !== 'string') || by !== u.id) bad(`Kết quả tiêu chí ${code}.${no} không hợp lệ`)
+  }
+}
+
+// Khoa hỗ trợ nộp phần của mình và xác nhận kết quả khoa chủ trì đã chấm; không ai làm thay, kể cả Phòng QLCL
+function checkCoop(state, u, id, old, next) {
+  const { round, unit, code } = parseCheck(id)
+  // xóa kỳ thì kỳ đã bị gỡ trước, phần hỗ trợ xóa theo sau
+  if (!state.rounds.some((x) => x.id === round)) return next ? bad('Kỳ đánh giá không tồn tại') : canManageAll(u) || deny('Không được xóa phần khoa hỗ trợ đã nộp')
+  if (!next) deny('Không được xóa phần khoa hỗ trợ đã nộp')
+  checkUnits(state, [unit])
+  const [a, b] = [old?.items || {}, next.items]
+  if (!only(Object.keys(next), ['items']) || !isObj(b) || !Object.keys(b).length || !Object.values(b).every(isObj)) bad('Nội dung hỗ trợ không hợp lệ')
+  for (const no of changedFields(a, b)) {
+    const at = `tiêu chí ${code}.${no}`
+    if (!allCrits(STD_BY_CODE[code], state.overrides).some((c) => String(c.no) === no)) bad(`Không có ${at}`)
+    if (!b[no]) deny('Không được xóa phần khoa hỗ trợ đã nộp')
+    const f = changedFields(a[no], b[no])
+    const { report: r, agree, ...x } = b[no]
+    if (!f.length || !only(f, ['report', 'by', 'at', 'doneAt', 'agree'])) bad(`Phần hỗ trợ ${at} không hợp lệ`)
+    if (f.some((k) => k !== 'agree')) {
+      if (!canCoop(state, u, unit, code, Number(no), round)) deny(`Bạn không nộp được phần hỗ trợ ${at}: cần là trưởng khoa hoặc người trong Mạng lưới QLCL của khoa đã nhận hỗ trợ, kỳ đang mở và hồ sơ chưa gửi`)
+      const shape = isObj(r) && [r.work, r.result, r.issues].every((t) => t == null || typeof t === 'string') && Array.isArray(r.proofs) && r.proofs.every((p) => isObj(p) && (p.url == null || typeof p.url === 'string')) && (r.metrics == null || Array.isArray(r.metrics))
+      if (!shape || x.by !== u.id || !isDate(x.at) || !isDate(x.doneAt)) bad(`Phần hỗ trợ ${at} không hợp lệ`)
+      if (reportBlock(r)) bad(reportBlock(r))
+    }
+    if (f.includes('agree')) {
+      if (!canAgree(state, u, unit, code, Number(no), round)) deny(`Chỉ trưởng khoa hỗ trợ xác nhận được kết quả ${at}, khi kỳ yêu cầu, khoa chủ trì đã chấm và hồ sơ chưa gửi`)
+      if (!isObj(agree) || !only(Object.keys(agree), ['ok', 'result', 'note', 'by', 'at']) || typeof agree.ok !== 'boolean' || (agree.note != null && typeof agree.note !== 'string') || agree.by !== u.id || !isDate(agree.at)) bad(`Xác nhận ${at} không hợp lệ`)
+      if (agree.result !== state.assessments[round][critRespKey(code, no)].result) bad(`Khoa chủ trì vừa đổi kết quả ${at}, hãy xem lại trước khi xác nhận`)
+      if (!agree.ok && !agree.note?.trim()) bad('Không đồng ý kết quả phải ghi lý do')
+    }
   }
 }
 
 // Phòng QLCL, Ban Giám đốc lập và mở kỳ; vai trò khác bị chặn ở RULES.rounds
 function checkRound(state, u, old, next) {
   if (!next) return
-  if (passIssue(next)) bad(passIssue(next))
-  if (next.target != null && ![1, 2, 3].includes(next.target)) bad('Mức phải đánh giá không hợp lệ')
+  const f = changedFields(old, next)
+  if (f.includes('name') && !next.name.trim()) bad('Kỳ đánh giá phải có tên')
+  if ((f.includes('start') || f.includes('date')) && next.start && next.date && next.start > next.date) bad('Hạn của kỳ phải từ ngày bắt đầu trở đi')
+  if (old?.status === 'closed' && !isDeepStrictEqual(old.rules, next.rules)) deny('Kỳ đã khóa, không đổi được quy tắc làm chung')
+  if (!isDeepStrictEqual(old?.flow, next.flow)) {
+    if (old?.status === 'closed') deny('Kỳ đã khóa, không đổi được quy trình')
+    const stuck = swapBlock(state, next.id, next.flow)
+    if (stuck) bad(stuck)
+  }
+  if (old?.status === 'closed' && f.length && !(next.status === 'open' && only(f, ['status', 'history']))) deny('Kỳ đã khóa, chỉ mở lại được. Mở lại rồi mới sửa')
+  // người bị xóa, đơn vị bị bỏ: chỉ xét khi đổi quy trình hoặc mở kỳ, để kỳ đang mở vẫn sửa được tên, hạn
+  // kỳ đã chốt không sửa được quy trình nên mở lại cũng không xét, mở rồi mới chọn lại người
+  const reopened = old?.status === 'closed'
+  const moved = old?.status !== next.status || !isDeepStrictEqual(old?.flow, next.flow)
+  const gap = next.status === 'open' && next.flow && flowIssues(next.flow, moved && !reopened ? state : undefined)[0]
+  if (gap) bad(`Quy trình xét duyệt chưa xong: ${gap.text}`)
   if (old?.status === next.status) return
-  if (old && next.status === 'closed' && roundBlock(state, old)) bad(roundBlock(state, old))
+  const block = old && next.status === 'closed' && roundBlock(state, { ...old, target: next.target })
+  if (block) bad(block)
   if (next.status === 'open' && !appended(old?.history, next.history, u)?.note?.trim()) bad(old?.status === 'closed' ? 'Mở lại kỳ đã chốt phải ghi lý do, quyết định' : 'Mở kỳ đánh giá phải ghi căn cứ')
 }
 
@@ -330,8 +427,9 @@ function checkScopes(state, u, code, old, next) {
   if (next && changedFields(old, next).some((k) => k === 'applicable' || k === 'scope')) bad('Phạm vi áp dụng phải ghi theo từng kỳ')
   for (const round of changedFields(old?.scopes, next?.scopes)) {
     const s = next?.scopes?.[round]
-    if (!s) continue
     if (state.rounds.find((r) => r.id === round)?.status === 'closed') deny('Kỳ đã khóa, không đổi được phạm vi áp dụng')
+    if (scopeLocked(state, code, round)) deny(`Hồ sơ ${code} đã gửi thẩm định, không đổi được phạm vi áp dụng`)
+    if (!s) continue
     if (typeof s.applicable !== 'boolean' || !s.basis?.trim() || s.by !== u.id) bad('Quyết định phạm vi phải ghi căn cứ và người quyết định')
   }
   for (const round of changedFields(old?.off, next?.off)) {
@@ -372,26 +470,50 @@ function checkReminder(state, u, id, next) {
 }
 
 function checkReport(state, u, old, next) {
+  if (!old && next && state.rounds.find((r) => r.id === next.roundId)?.kind === 'assign') bad('Đợt phân loại không chấm điểm nên không có số liệu để chốt báo cáo')
   if (!old || !next) return
   if (!only(changedFields(old, next), ['opinions'])) bad('Báo cáo đã chốt chỉ được ghi thêm ý kiến chỉ đạo')
   if (u.role !== 'leader' || !appended(old.opinions, next.opinions, u)?.text?.trim()) deny('Chỉ Ban Chỉ đạo ghi thêm ý kiến chỉ đạo')
 }
 
 // Xác nhận hiệu quả là mốc riêng sau khi hoàn thành, do QLCL ghi kèm kết quả đo
-function checkEffect(u, old, next) {
+function checkEffect(state, u, old, next) {
   const [a, b] = [old?.capa?.effects || [], next?.capa?.effects || []]
   if (!next || isDeepStrictEqual(a, b)) return
   const e = old && appended(a, b, u)
-  if (!e || !canConfirmEffect(u, old)) deny('Chỉ Phòng QLCL, không phải người thực hiện, được xác nhận hiệu quả việc đã hoàn thành')
+  if (!e || !canConfirmEffect(state.tasks, u, old)) deny('Chỉ Phòng QLCL, không phải người thực hiện việc hoặc việc con, được xác nhận hiệu quả việc đã hoàn thành')
   if (!e.value?.trim()) bad('Cần ghi kết quả đo sau thực hiện')
-  const block = effectBlock(old, e.ok)
+  const block = effectBlock(state.tasks, old, e.ok)
   if (block) bad(block)
+  if (!e.ok && (!e.note?.trim() || next.status !== 'doing' || !next.due || next.due < todayISO())) bad('Chưa hiệu quả thì phải ghi nguyên nhân và mở lại việc với hạn mới từ hôm nay trở đi')
+}
+
+function checkTask(state, u, old, next) {
+  const f = changedFields(old, next)
+  if (old && (!next || f.includes('due')) && isOrdered(state, u, old)) deny('Việc khắc phục do Ban Giám đốc giao: chỉ người giao được xóa hoặc đổi hạn')
+  if (!next) return
+  if (!old && ['review', 'done'].includes(next.status)) bad('Việc mới giao chưa thể chờ nghiệm thu hoặc hoàn thành')
+  const late = f.includes('due') && fixLimitBlock(state, next)
+  if (late) bad(late)
+  if (!['comments', 'history'].every((k) => extended(old?.[k], next[k], u))) deny('Trao đổi, lịch sử công việc chỉ được ghi thêm dòng đứng tên mình')
+  // lời trả lại, lời nhắc: người làm chỉ gỡ được lời trả lại khi nộp lại
+  const own = (k) => !f.includes(k) || !next[k] || next[k].by === u.id
+  if (!own('returned') || !own('remind') || (old?.returned && !next.returned && !canCloseTask(u, old) && !['review', 'done'].includes(next.status))) deny('Lời trả lại, lời nhắc phải đứng tên người ghi và giữ đến khi nộp lại')
+  if (old?.capa && !next.capa) bad('Việc khắc phục không bỏ được phần nguyên nhân, kết quả đo')
+  if ((f.includes('start') || f.includes('due')) && next.start && next.due && next.start > next.due) bad('Ngày bắt đầu phải trước hoặc trùng hạn hoàn thành')
+  if (old && (f.includes('status') || (next.status === 'review' && f.includes('report')))) {
+    const block = submitBlock(state.tasks, next, next.status)
+    if (block) bad(block)
+  }
 }
 
 function checkPerson(state, u, id, old, next) {
   const f = next ? changedFields(old?.perms, next.perms) : []
   if (f.length && (!canGrant(u) || id === u.id)) deny('Bạn không được đổi quyền riêng của người này')
   if (!f.every((k) => Object.hasOwn(PERMS, k) && [undefined, true, false].includes(next.perms?.[k]))) bad('Quyền riêng không hợp lệ')
+  // chỉ xét phần vừa sửa: thông tin sai dạng có từ trước không cản sửa chỗ khác
+  const contact = next && contactBlock({ phone: next.phone !== old?.phone && next.phone, email: next.email !== old?.email && next.email })
+  if (contact) bad(contact)
   // giao diện chỉ thấy việc người dùng được xem nên phải chặn ở đây
   if (!next && state.tasks.some((t) => t.status !== 'done' && (t.assigneeId === id || t.trackerId === id))) bad('Người này còn công việc đang mở. Hãy chuyển giao trước khi xóa.')
 }
@@ -406,25 +528,33 @@ function checkNetwork(state, u, id, old, next) {
 
 // state là trạng thái ngay trước thay đổi này; ném HttpError nếu không hợp lệ hoặc không có quyền
 export function check(state, u, { collection, id, data: next }, old) {
-  const [round, key] = ['assessments', 'dossiers', 'unitChecks'].includes(collection) ? splitAssessment(id) : [null, id]
+  const [round, key] = ['assessments', 'dossiers', 'unitChecks', 'coop'].includes(collection) ? splitAssessment(id) : [null, id]
   if (KEY_SCOPES[collection] && !validKey(state, key, KEY_SCOPES[collection])) throw new HttpError(400, `Mã không hợp lệ: ${id}`)
   if (next && isList(collection) && next.id !== id) throw new HttpError(400, `Mã bản ghi không khớp: ${id}`)
+  const shape = next && shapeIssue({ collection, id, data: next }, old)
+  if (shape) bad(shape)
   if (collection === 'assessments') checkAssessment(state, u, round, key, old, next)
   if (collection === 'dossiers') checkDossier(state, u, id, old, next)
   if (collection === 'rounds') checkRound(state, u, old, next)
   if (collection === 'reports') checkReport(state, u, old, next)
-  if (collection === 'tasks') checkEffect(u, old, next)
+  if (collection === 'tasks') checkTask(state, u, old, next)
+  if (collection === 'tasks') checkEffect(state, u, old, next)
   if (collection === 'work' && next?.status === 'verified' && old?.status !== 'verified') deny('Thẩm định ở hồ sơ tiêu chuẩn, không thẩm định từng tiêu chí')
+  if (collection === 'work' && next && !extended(old?.history, next.history, u)) deny('Lịch sử thực hiện chỉ được ghi thêm dòng đứng tên mình')
   if (collection === 'work') checkWork(state, u, id, old, next)
   if (collection === 'resp') checkResp(state, u, id, old, next)
   if (collection === 'resp') checkSupportAck(state, u, id, old, next)
   if (collection === 'people') checkPerson(state, u, id, old, next)
+  // không kể ra nơi dùng: có thể là việc của khoa khác, người này không được xem
+  if (collection === 'documents' && !next && docUses(state, id).length) bad(`Văn bản đang là căn cứ ở ${docUses(state, id).length} nơi (tiêu chí, công việc, mốc) nên không xóa được. Không dùng nữa thì chuyển sang Hết hiệu lực`)
+  if (collection === 'milestones' && !next && !isOwnMilestone(id)) bad('Mốc của Kế hoạch không xóa được, chỉ xóa mốc tự thêm')
   if (collection === 'units') checkNetwork(state, u, id, old, next)
   if (collection === 'overrides' && next?.leader && next.leader !== old?.leader && !leadersOf(state).some((p) => p.id === next.leader)) bad('Lãnh đạo chỉ đạo phải là người trong Ban Giám đốc')
   if (collection === 'overrides') checkCrits(state, u, id, old, next)
   if (collection === 'overrides') checkScopes(state, u, id, old, next)
   if (collection === 'reminders') checkReminder(state, u, id, next)
   if (collection === 'unitChecks') checkUnitCheck(state, u, id, old, next)
+  if (collection === 'coop') checkCoop(state, u, id, old, next)
   // không tự nâng quyền của mình
   if (collection === 'people' && u.role === 'sysadmin' && id === u.id && next?.role !== old?.role) deny('Không tự đổi vai trò của mình')
   if (collection === 'metrics' && next?.confirmed && !isDeepStrictEqual(old, next)) {
@@ -434,10 +564,7 @@ export function check(state, u, { collection, id, data: next }, old) {
   // việc cha phải có sẵn và không đổi được sau khi giao, nhờ vậy cây công việc không bao giờ thành vòng lặp
   if (collection === 'tasks' && next && (old ? (old.parentId || null) !== (next.parentId || null) : next.parentId && (next.parentId === id || !state.tasks.some((t) => t.id === next.parentId))))
     throw new HttpError(400, 'Nhiệm vụ cấp trên không hợp lệ')
-  if (collection === 'tasks' && old && next && old.status !== next.status) {
-    const block = closeBlock(state.tasks, old, next.status)
-    if (block) throw new HttpError(400, block)
-  }
   const full = FULL[collection] ? FULL[collection](u, old, next) : canManageAll(u)
   if (!full && !(canReview(u) && REVIEW[collection]?.(state, u, old, next)) && !RULES[collection](state, u, old, next, id)) throw new HttpError(403, `Bạn không có quyền thay đổi ${collection}/${id}`)
+  if (next && ['resp', 'overrides'].includes(collection)) checkAssigned(state, collection, id, old, next)
 }

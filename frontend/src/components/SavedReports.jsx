@@ -7,7 +7,7 @@ import { ask, Empty, DateInput, Field, Modal, Options, ModalFoot, Select, need }
 import TaskModal, { newTask } from './TaskModal'
 
 // Báo cáo kỳ đã chốt: số liệu giữ nguyên tại thời điểm chốt, Ban Chỉ đạo ghi ý kiến, QLCL giao việc theo ý kiến (P11)
-export default function SavedReports({ snapshot }) {
+export default function SavedReports({ snapshot, round }) {
   const { state, api } = useStore()
   const me = useMe()
   const [form, setForm] = useState(null)
@@ -17,8 +17,8 @@ export default function SavedReports({ snapshot }) {
     <section className="card no-print">
       <div className="card-head">
         <h3>Báo cáo kỳ đã chốt</h3>
-        {canManageAll(me) && state.rounds.length > 0 && (
-          <button className="btn primary" onClick={() => setForm({ name: '', note: '' })}>
+        {canManageAll(me) && round && (
+          <button className="btn primary" disabled={round.kind === 'assign'} title={round.kind === 'assign' ? 'Đợt phân loại không chấm điểm nên không có số liệu để chốt. Hãy chọn kỳ đánh giá' : undefined} onClick={() => setForm({ name: '', note: '' })}>
             Chốt báo cáo kỳ
           </button>
         )}
@@ -36,7 +36,7 @@ export default function SavedReports({ snapshot }) {
             </summary>
             <p className="small">
               {QUALITY[s.hospital].label}
-              {s.approved < s.applicable && ' (dự kiến)'}. Hồ sơ đã phê duyệt {s.approved}/{s.applicable}. Đã đánh giá {s.totals.total - s.totals.chua}/{s.totals.total} tiêu chí; Đạt {s.totals.dat} ({pct(s.totals.dat / (s.totals.total || 1), 1)}), Không đạt {s.totals.khongdat}. Nguy cơ Cao/Rất cao {s.highRisk}, việc quá hạn {s.overdue}.
+              {s.approved < s.applicable && ' (dự kiến)'}. Hồ sơ đã phê duyệt {s.approved}/{s.applicable}. Đã đánh giá {s.totals.total - s.totals.chua}/{s.totals.total} tiêu chí; Đạt {s.totals.dat} ({pct(s.totals.dat / (s.totals.total || 1), 1)}), Không đạt {s.totals.khongdat}. Nguy cơ Cao/Rất cao {s.highRisk}{s.overdue != null && `, việc quá hạn ${s.overdue}`}.
             </p>
             {r.note && <p className="small">Căn cứ, giải trình: {r.note}</p>}
             <div className="muted small">
@@ -105,7 +105,7 @@ export default function SavedReports({ snapshot }) {
             </ModalFoot>
           }
         >
-          <p className="muted small">Lưu số liệu hiện tại theo đơn vị và mức ưu tiên đang lọc ở trang Báo cáo. Nếu số liệu chênh lệch, hãy làm rõ ở hồ sơ nguồn trước khi chốt.</p>
+          <p className="muted small">Lưu số liệu hiện tại theo đơn vị, mức ưu tiên và mức tiêu chí đang lọc ở trang Báo cáo. Nếu số liệu chênh lệch, hãy làm rõ ở hồ sơ nguồn trước khi chốt.</p>
           <div className="form-grid">
             <Field label="Tên báo cáo *" full>
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="VD: Báo cáo Quý I/2027" autoFocus />

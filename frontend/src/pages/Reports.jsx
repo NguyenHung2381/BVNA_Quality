@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react'
 import { FileSpreadsheet, Printer, ClipboardList, Table2, AlertOctagon, KanbanSquare, Building2, Activity } from 'lucide-react'
 import { useStore, assignmentOf, unitName, personName } from '../store'
 import { STANDARDS, META, critKey, STD_BY_CODE, LEVEL_NAMES } from '../data/catalog'
-import { add, belowStandard, blank, critsOf, hospitalStats, passOf, targetTotals, standardStats, RESULTS, RISK, riskOf, QUALITY, pct, fmtDate, isOverdue, TASK_STATUS, isHighRisk, fmtDateTime, todayISO } from '../lib/rules'
+import { add, belowStandard, blank, critOf, critsOf, hospitalStats, passOf, standardStats, RESULTS, RISK, riskOf, QUALITY, pct, fmtDate, isOverdue, TASK_STATUS, isHighRisk, fmtDateTime, todayISO } from '../lib/rules'
 import { downloadExcel } from '../lib/export'
 import SavedReports from '../components/SavedReports'
-import { DOSSIER, dossierStatus, filterStds, officialStats } from '../lib/dossier'
+import { dossierLabel, dossierStatus, filterStds, officialStats } from '../lib/dossier'
 import { Table } from '../components/DataTable'
 import { ResultBar, QualityBadge, ScopeFilter, Options, PageHead, Select } from '../components/ui'
 import { allWork, leadStats, unitRanking, escalations, funnel, FUNNEL } from '../lib/work'
@@ -36,7 +36,8 @@ export function exportSelfAssessment(state, codes) {
         x.result ? RESULTS[x.result].label : '',
         [x.evidence, reportText(state.work?.[critKey(code, c.no)]?.report, state.documents), ...docs.map((d) => `${d.title}${d.number ? ` (số ${d.number}, ${fmtDate(d.issuedAt)})` : ''}`), x.sampleTotal ? `Mẫu đạt ${x.sampleOk ?? 0}/${x.sampleTotal}${x.sampleScope ? ` (${x.sampleScope})` : ''}` : '',
           ...(x.samples || []).filter((m) => m.ok === false).map((m) => `  ✗ ${m.ref || 'Mẫu không ghi mã'}${m.note ? `: ${m.note}` : ''}`)].filter(Boolean).join('\n'),
-        [x.gap, risk && `Nguy cơ: ${RISK[risk].label}`].filter(Boolean).join('\n'),
+        // chấm lại Đạt rồi thì khoảng trống cũ không còn đúng
+        x.result === 'dat' ? '' : [x.gap, risk && `Nguy cơ: ${RISK[risk].label}`].filter(Boolean).join('\n'),
         x.solution || '',
         [lead !== a.lead && unitName(state, lead), x.ownerId && personName(state, x.ownerId), x.due && fmtDate(x.due)].filter(Boolean).join(', '),
       ])
@@ -63,7 +64,9 @@ export default function Reports() {
   const H = useMemo(() => hospitalStats(assess, state.overrides, state.activeRoundId, undefined, passOf(round)), [assess, state.overrides, state.activeRoundId, round])
   const [scope, setScope] = useState({ unit: '', prio: '' })
   const scoped = !!(scope.unit || scope.prio)
-  const [level, setLevel] = useState('') // mức tiêu chí đưa vào báo cáo
+  const [level, setLevel] = useState('') // mức tiêu chí đưa vào báo cáo; trống: các mức kỳ phải đánh giá
+  const target = round?.target || 3
+  const levels = [1, 2, 3].filter((l) => (level ? l === Number(level) : l <= target))
   const stds = useMemo(() => filterStds(state, scope), [state, scope])
   // R: theo phạm vi đang lọc, dùng cho báo cáo in; H: toàn viện, dùng cho các tệp Excel
   const R = useMemo(() => hospitalStats(assess, state.overrides, state.activeRoundId, stds, passOf(round)), [assess, state.overrides, state.activeRoundId, stds, round])
@@ -72,8 +75,6 @@ export default function Reports() {
   const [repUnit, setRepUnit] = useState('')
   const W = useMemo(() => allWork(state), [state])
   const rank = useMemo(() => unitRanking(state, W), [state, W])
-  const F = useMemo(() => funnel(scoped ? W.filter((c) => stds.some((s) => s.code === c.code)) : W), [W, stds, scoped])
-  const escN = useMemo(() => escalations(state, W), [state, W])
 
   const unitCodes = (u) => STANDARDS.filter((s) => assignmentOf(state, s.code).applicable && (!u || assignmentOf(state, s.code).lead === u)).map((s) => s.code)
 
@@ -89,7 +90,7 @@ export default function Reports() {
           const c = st.lv[l]
           return [`${c.dat}/${c.total}`, pct(c.total ? c.dat / c.total : 0, 1)]
         }
-        return [s.code, s.title, unitName(state, a.lead), personName(state, a.leader), a.priority, a.applicable ? 'Có' : 'Không', ...lv(1), ...lv(2), ...lv(3), st.all.khongdat, st.all.chua, QUALITY[st.quality].label, DOSSIER[dossierStatus(state, s.code)].label]
+        return [s.code, s.title, unitName(state, a.lead), personName(state, a.leader), a.priority, a.applicable ? 'Có' : 'Không', ...lv(1), ...lv(2), ...lv(3), st.all.khongdat, st.all.chua, QUALITY[st.quality].label, dossierLabel(state, s.code)]
       }),
     })
 
@@ -143,7 +144,7 @@ export default function Reports() {
 
   const exportTasks = () => {
     const open = state.tasks.filter((t) => t.status !== 'done')
-    downloadExcel(`Cong-viec-qua-han_${todayISO()}`, {
+    downloadExcel(`Cong-viec-dang-mo_${todayISO()}`, {
       title: 'CÔNG VIỆC QUÁ HẠN / ĐANG MỞ',
       header: ['Công việc', 'Tiêu chuẩn', 'Đơn vị', 'Người thực hiện', 'Hạn', 'Trạng thái', 'Tiến độ'],
       rows: open
@@ -152,12 +153,27 @@ export default function Reports() {
     })
   }
 
-  const t = targetTotals(R, round)
+  // Mọi số của báo cáo in và bản chốt theo cùng phạm vi: đơn vị, ưu tiên, mức. Xếp mức và hồ sơ xét cả tiêu chuẩn nên không lọc theo mức được
+  const sumLevels = (lv) => levels.map((l) => lv[l]).reduce(add)
+  const t = sumLevels(R.byLevel)
   const inScope = (code) => stds.some((s) => s.code === code)
-  const openTasks = state.tasks.filter((x) => x.status !== 'done')
-  const scopeTasks = scoped ? openTasks.filter((x) => inScope(x.standardCode)) : openTasks
-  const highRisk = gapRows.filter((g) => isHighRisk(g.risk) && inScope(g.s.code) && (!level || g.c.level === Number(level)))
-  const lateDossiers = remindersOf(state).filter((r) => r.kind === 'dossier' && r.days < 0 && (!scope.unit || r.unit === scope.unit))
+  // công việc, tiến độ không lưu theo kỳ: kỳ đã chốt mà lấy số hiện tại thì báo cáo sai thời điểm
+  const closed = round?.status === 'closed'
+  const openTasks = closed ? [] : state.tasks.filter((x) => x.status !== 'done')
+  // việc không gắn tiêu chí nào thì chỉ tính khi không chọn riêng một mức
+  const inLevels = (x) => (x.criteria?.length ? x.criteria.some((no) => levels.includes(critOf(state.overrides, x.standardCode, no)?.level)) : !level)
+  const scopeTasks = openTasks.filter((x) => (!scoped || inScope(x.standardCode)) && inLevels(x))
+  const work = W.filter((c) => levels.includes(c.level) && inScope(c.code))
+  const F = funnel(work)
+  const shown = { ...state, tasks: scopeTasks }
+  const escN = escalations(shown, work)
+  const slow = unitRanking(shown, work).sort((a, b) => a.score - b.score || b.overdue - a.overdue).slice(0, 10)
+  const highRisk = gapRows.filter((g) => isHighRisk(g.risk) && inScope(g.s.code) && levels.includes(g.c.level))
+  const lateDossiers = remindersOf(state)
+    .filter((r) => r.kind === 'dossier' && r.days < 0 && r.round === state.activeRoundId)
+    .map((r) => ({ ...r, codes: r.codes.filter(inScope) }))
+    .filter((r) => r.codes.length)
+  const lateCount = lateDossiers.reduce((n, r) => n + r.codes.length, 0)
   // tiêu chuẩn làm toàn viện chưa công bố được mức, kèm lý do
   const blockers = stds
     .filter((s) => assignmentOf(state, s.code).applicable)
@@ -167,22 +183,23 @@ export default function Reports() {
       const why = []
       if (st.quality === 'thieu') why.push(`chưa đủ dữ liệu Mức 1 (${st.lv[1].chua} chưa đánh giá)`)
       else if (st.quality === 'none') why.push(`chưa đạt Mức Tiêu chuẩn (Mức 1 Đạt ${pct(st.lv[1].dat / (st.lv[1].total || 1), 1)}, Không đạt ${pct(st.lv[1].khongdat / (st.lv[1].total || 1), 1)})`)
-      if (!['approved', 'closed'].includes(d)) why.push(`hồ sơ ${DOSSIER[d].label.toLowerCase()}`)
+      if (!['approved', 'closed'].includes(d)) why.push(`hồ sơ ${dossierLabel(state, s.code).toLowerCase()}`)
       return why.length ? [{ s, low: belowStandard(st.quality), prio: assignmentOf(state, s.code).priority, text: why.join('; ') }] : []
     })
     .sort((a, b) => b.low - a.low || a.prio - b.prio)
   const chapters = Object.entries(META.chapters)
     .map(([ch, { title }]) => {
       const codes = stds.filter((s) => s.chapter === ch && assignmentOf(state, s.code).applicable).map((s) => s.code)
-      return { ch, title, codes, sum: codes.map((x) => R.per[x].all).reduce(add, blank()) }
+      return { ch, title, codes, sum: codes.map((x) => sumLevels(R.per[x].lv)).reduce(add, blank()) }
     })
     .filter((c) => c.codes.length)
-  const scopeText = [scope.unit ? unitName(state, scope.unit) : 'toàn viện', scope.prio && `ưu tiên ${scope.prio}`, level && `tiêu chí Mức ${level}`].filter(Boolean).join(', ')
+  const levelText = levels.length < 3 && `tiêu chí Mức ${levels.join(' và ')}`
+  const scopeText = [scope.unit ? unitName(state, scope.unit) : 'toàn viện', scope.prio && `ưu tiên ${scope.prio}`, levelText].filter(Boolean).join(', ')
   const snapshot = () => ({
     roundId: round.id,
     roundName: round.name,
-    scope: scopeText,
-    summary: { hospital: R.hospital, dist: R.dist, totals: t, applicable: O.total, approved: O.approved, highRisk: highRisk.length, overdue: scopeTasks.filter(isOverdue).length },
+    scope: levelText ? `${scopeText} (xếp mức và hồ sơ tính cả tiêu chuẩn)` : scopeText,
+    summary: { hospital: R.hospital, dist: R.dist, totals: t, applicable: O.total, approved: O.approved, highRisk: highRisk.length, ...(!closed && { overdue: scopeTasks.filter(isOverdue).length }) },
     blockers: blockers.map((b) => ({ code: b.s.code, text: b.text })),
   })
 
@@ -195,7 +212,7 @@ export default function Reports() {
           <ClipboardList size={22} />
           <h3>Biểu mẫu tự đánh giá (Phụ lục 2)</h3>
           <p className="muted small">Nguyên văn tiêu chí, kết quả, bằng chứng, khoảng trống – nguy cơ, giải pháp, người phụ trách và tổng hợp theo mức.</p>
-          <Select value={unit} onChange={(e) => setUnit(e.target.value)}>
+          <Select aria-label="Phạm vi báo cáo" value={unit} onChange={(e) => setUnit(e.target.value)}>
             <option value="">Tất cả {unitCodes('').length} tiêu chuẩn áp dụng</option>
             <Options items={state.units.filter((u) => unitCodes(u.id).length).map((u) => [u.id, `${u.name} (${unitCodes(u.id).length})`])} />
           </Select>
@@ -231,7 +248,7 @@ export default function Reports() {
           <Activity size={22} />
           <h3>Báo cáo triển khai theo khoa</h3>
           <p className="muted small">Mục tiêu khoa chủ trì: đầu mối, trạng thái thực hiện, hạn, bằng chứng, kết quả; yêu cầu hỗ trợ nhận / gửi; công việc của khoa.</p>
-          <Select value={repUnit} onChange={(e) => setRepUnit(e.target.value)}>
+          <Select aria-label="Khoa cần báo cáo" value={repUnit} onChange={(e) => setRepUnit(e.target.value)}>
             <option value="">— Chọn khoa —</option>
             <Options items={rank.map((u) => [u.id, `${unitName(state, u.id)} (${u.total} mục tiêu)`])} />
           </Select>
@@ -281,7 +298,7 @@ export default function Reports() {
         </div>
       </div>
 
-      <SavedReports snapshot={snapshot} />
+      <SavedReports snapshot={snapshot} round={round} />
 
       <section className="card print-report">
         <div className="print-title">
@@ -303,13 +320,18 @@ export default function Reports() {
             Đã phê duyệt {O.approved}/{O.total} hồ sơ tiêu chuẩn.{!O.ready && ' Chưa đủ điều kiện công bố mức chất lượng toàn viện.'}
           </li>
           <li>
-            Có {highRisk.length} tiêu chí Không đạt với nguy cơ Cao/Rất cao; {scopeTasks.length} công việc đang mở, trong đó {scopeTasks.filter(isOverdue).length} quá hạn.
+            Có {highRisk.length} tiêu chí Không đạt với nguy cơ Cao/Rất cao{closed ? '. Kỳ đã chốt nên không tính công việc, tiến độ hiện tại.' : `; ${scopeTasks.length} công việc đang mở, trong đó ${scopeTasks.filter(isOverdue).length} quá hạn.`}
           </li>
+          {levelText && (
+            <li>
+              Số tiêu chí, nguy cơ, công việc và tiến độ chỉ tính {levelText}. Xếp mức, số tiêu chuẩn chưa đạt mức, hồ sơ, tiêu chuẩn cản trở tính cả tiêu chuẩn, không tách theo mức tiêu chí được.
+            </li>
+          )}
         </ul>
         <h3>2. Kết quả theo mức tiêu chí</h3>
         <Table
           className="compact"
-          rows={[1, 2, 3].filter((l) => !level || l === Number(level)).map((l) => ({ l, ...R.byLevel[l] }))}
+          rows={levels.map((l) => ({ l, ...R.byLevel[l] }))}
           rowKey={(c) => c.l}
           cols={[
             { head: 'Mức', cell: (c) => LEVEL_NAMES[c.l] },
@@ -338,29 +360,29 @@ export default function Reports() {
         ) : (
           <Table
             className="compact stack"
-            rows={highRisk.slice(0, 40)}
+            rows={highRisk}
             rowKey={({ s, c }) => s.code + c.no}
             cols={[
-              { className: 'nowrap', cell: ({ s, c }) => `${s.code}.${c.no}` },
-              { cell: ({ c }) => c.text.split('\n')[0] },
-              { className: 'nowrap', cell: ({ risk }) => RISK[risk].label },
-              { cell: ({ c }) => unitName(state, c.lead) },
-              { className: 'small', cell: ({ x }) => x.solution },
+              { head: 'Mã', className: 'nowrap', cell: ({ s, c }) => `${s.code}.${c.no}` },
+              { head: 'Tiêu chí', cell: ({ c }) => c.text.split('\n')[0] },
+              { head: 'Nguy cơ', className: 'nowrap', cell: ({ risk }) => RISK[risk].label },
+              { head: 'Chủ trì', cell: ({ c }) => unitName(state, c.lead) },
+              { head: 'Giải pháp', className: 'small', cell: ({ x }) => x.solution },
             ]}
           />
         )}
         <h3>5. Công việc quá hạn</h3>
         {scopeTasks.filter(isOverdue).length === 0 ? (
-          <p className="muted">Không có.</p>
+          <p className="muted">{closed ? 'Kỳ đã chốt nên không lấy công việc hiện tại.' : 'Không có.'}</p>
         ) : (
           <Table
             className="compact stack"
             rows={scopeTasks.filter(isOverdue)}
             cols={[
-              { cell: (x) => x.title },
-              { cell: (x) => x.standardCode },
-              { cell: (x) => personName(state, x.assigneeId) },
-              { className: 'nowrap', cell: (x) => fmtDate(x.due) },
+              { head: 'Công việc', cell: (x) => x.title },
+              { head: 'Tiêu chuẩn', cell: (x) => x.standardCode },
+              { head: 'Người thực hiện', cell: (x) => personName(state, x.assigneeId) },
+              { head: 'Hạn', className: 'nowrap', cell: (x) => fmtDate(x.due) },
             ]}
           />
         )}
@@ -371,6 +393,7 @@ export default function Reports() {
           rowKey={(b) => b.s.code}
           cols={[
             {
+              head: 'Tiêu chuẩn',
               className: 'nowrap',
               cell: (b) => (
                 <>
@@ -378,11 +401,11 @@ export default function Reports() {
                 </>
               ),
             },
-            { cell: (b) => unitName(state, assignmentOf(state, b.s.code).lead) },
-            { className: 'small', cell: (b) => b.text },
+            { head: 'Chủ trì', cell: (b) => unitName(state, assignmentOf(state, b.s.code).lead) },
+            { head: 'Lý do', className: 'small', cell: (b) => b.text },
           ]}
         />
-        <h3>7. Hồ sơ chậm ({lateDossiers.length})</h3>
+        <h3>7. Hồ sơ chậm ({lateCount})</h3>
         {lateDossiers.length === 0 ? (
           <p className="muted">Không có.</p>
         ) : (
@@ -391,12 +414,13 @@ export default function Reports() {
             rows={lateDossiers}
             rowKey={(r) => r.key}
             cols={[
-              { cell: (r) => r.title },
-              { cell: (r) => (r.person ? personName(state, r.person) : unitName(state, r.unit)) },
+              { cell: (r) => (r.unsent ? `Còn ${r.codes.length} hồ sơ chưa gửi: ${r.codes.join(', ')}` : r.title) },
+              { cell: (r) => (r.people?.length ? r.people.map((id) => personName(state, id)).join(', ') : r.person ? personName(state, r.person) : unitName(state, r.unit)) },
               { className: 'nowrap', cell: (r) => `hạn ${fmtDate(r.due)}` },
             ]}
           />
         )}
+        {!closed && <>
         <h3>8. Tiến độ thực hiện mục tiêu</h3>
         <Table
           rows={FUNNEL}
@@ -407,13 +431,13 @@ export default function Reports() {
             { className: 'num', cell: ([k]) => pct(F.total ? F.reached[k] / F.total : 0) },
           ]}
         />
-        {!scoped && <p className="small">
+        {!scoped && !level && <p className="small">
           {escN.length} việc quá hạn hoặc vướng mắc; {escN.filter((e) => e.level >= 2).length} đã báo lên Phòng QLCL, {escN.filter((e) => e.level >= 3).length} lên lãnh đạo chỉ đạo.
         </p>}
-        {!scoped && <>
+        {!scoped && !level && <>
         <h3>9. Khoa chậm tiến độ</h3>
         <Table
-          rows={[...rank].sort((a, b) => a.score - b.score || b.overdue - a.overdue).slice(0, 10)}
+          rows={slow}
           cols={[
             { head: 'Khoa', cell: (u) => unitName(state, u.id) },
             { head: 'Mục tiêu', className: 'num', cell: (u) => u.total },
@@ -422,6 +446,7 @@ export default function Reports() {
             { head: 'Quá hạn', className: 'num', cell: (u) => u.overdue },
           ]}
         />
+        </>}
         </>}
         <p className="muted small" style={{ marginTop: 12 }}>
           <QualityBadge q={R.hospital} /> Xếp mức bệnh viện theo tiêu chuẩn có mức thấp nhất; còn tiêu chí chưa đánh giá thì tiêu chuẩn ghi Chưa đủ dữ liệu.

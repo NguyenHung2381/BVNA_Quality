@@ -4,6 +4,7 @@
 // - Tổ trưởng chia tiếp việc mình nhận cho nhân viên trong tổ (person.leadId = tổ trưởng)
 // - ownerId: người nhận việc cấp trên trực tiếp, là người nghiệm thu việc con
 // - trackerId: nhân viên theo dõi tiến độ; ghi ở nhiệm vụ và chép xuống từng việc con
+import { normReport, reportBlock } from './report.js'
 import { isOverdue } from './rules.js'
 
 export const HEAD_ROLES = ['manager', 'admin']
@@ -106,9 +107,22 @@ export function cancelSupportTask(d, supportId, at) {
       Object.assign(t, { status: 'done', progress: 100, doneAt: at, updatedAt: at, comments: [...(t.comments || []), { id: `c-${at}`, at, by: d.currentUserId, text: 'Đơn vị gửi đã hủy yêu cầu hỗ trợ nên việc đóng lại.' }] })
 }
 
+// Minh chứng nằm ở việc này hoặc ở việc đã phân công bên dưới
+export const hasProof = (tasks, t) => [t, ...descendantsOf(tasks, t.id)].some((x) => x.report?.proofs?.length)
+
 // Lý do chưa được nộp / hoàn thành nhiệm vụ, hoặc null
 export function closeBlock(tasks, t, status) {
+  if (status !== 'done' && t.parentId && tasks.find((x) => x.id === t.parentId)?.status === 'done') return 'Nhiệm vụ cấp trên đã nghiệm thu, cần mở lại nhiệm vụ đó trước.'
   if (status !== 'review' && status !== 'done') return null
   const open = childrenOf(tasks, t.id).filter((x) => x.status !== 'done').length
-  return open ? `Còn ${open} việc đã phân công chưa hoàn thành.` : null
+  if (open) return `Còn ${open} việc đã phân công chưa hoàn thành.`
+  // đòi ngay lúc nộp: việc đã đóng thì không bổ sung được nữa, sẽ kẹt ở bước xác nhận hiệu quả
+  return t.capa && !hasProof(tasks, t) ? 'Việc khắc phục cần ít nhất một minh chứng ở phần Kết quả và minh chứng.' : null
+}
+// Nộp nhanh, kéo thẻ cũng phải có kết quả như khi nộp trong chi tiết công việc; việc đã chia thì tính theo việc con
+export const submitBlock = (tasks, t, status) => {
+  const why = closeBlock(tasks, t, status)
+  if (why || status !== 'review' || childrenOf(tasks, t.id).length) return why
+  const miss = reportBlock(normReport(t.report))
+  return miss && `${miss}. Mở chi tiết công việc để nhập.`
 }

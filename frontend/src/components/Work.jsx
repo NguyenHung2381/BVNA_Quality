@@ -21,10 +21,11 @@ import {
 import { StepEditor, newStep } from './Steps'
 import { STD_BY_CODE, critKey } from '../data/catalog'
 import { WORK, SUPPORT, assignBlock, gradesWork, workDue, workDone, workStatus } from '../lib/work'
+import { targetOf } from '../lib/dossier'
 import { needsAck, scopeLabel } from '../lib/resp'
 import { visibleCrits } from '../lib/view'
-import { allCrits, critOf, fmtDate, fmtDateTime, daysLeft, todayISO } from '../lib/rules'
-import { ask, Modal, DateInput, Field, Avatar, go, Options, ModalFoot, Select, need } from './ui'
+import { allCrits, critOf, fmtDate, fmtDateTime, daysLeft, isScoring, todayISO } from '../lib/rules'
+import { ask, Modal, DateInput, Field, Avatar, go, Options, ModalFoot, Select, need, pastDue } from './ui'
 import CritModal from './CritModal'
 import { ReqNote } from './AckControl'
 
@@ -73,7 +74,7 @@ export function WorkActions({ c, onModal, onAssign, size = 'sm', compact }) {
   const add = (cls, label, I, fn, title) => out.push({ cls, label, I, fn, title })
   const open = (mode) => () => onModal({ mode, c })
   if (can && c.status === 'ready' && c.focal) add('', 'Bắt đầu', Play, () => api.setWork(k, { status: 'doing' }, `Bắt đầu thực hiện ${lbl}`))
-  if (can && ['ready', 'doing', 'returned'].includes(c.status) && c.focal) add('primary', submitLabel(me, c), Send, open('submit'))
+  if (can && ['ready', 'doing', 'returned'].includes(c.status) && c.focal) add('primary', compact ? 'Nộp' : submitLabel(me, c), Send, open('submit'), submitLabel(me, c))
   if (onAssign && canManageScope(me, c.lead) && active && !assignBlock(state, c.code, c.no)) add('', 'Phân việc', Split, onAssign, 'Phân việc cho tổ trưởng, nhân viên trong khoa')
   if (canApproveWork(me, c, c.w) && c.status === 'review') {
     if (gradesWork(state, me, c.code, c.no)) add('primary', 'Chấm, duyệt', Check, () => go(`/standards/${c.code}?c=${c.no}`), 'Xem minh chứng và chấm; chấm xong là duyệt')
@@ -101,10 +102,13 @@ export function WorkActions({ c, onModal, onAssign, size = 'sm', compact }) {
 
 // Thanh bối cảnh của 1 tiêu chí: ai chủ trì, ai đầu mối, hạn, đang ở bước nào và việc cần làm tiếp theo
 const STEPS = ['Phân công', 'Thực hiện', 'Khoa chấm, duyệt', 'Thẩm định', 'Phê duyệt']
-const STEP_OF = { nolead: 0, unacked: 0, nofocal: 0, ready: 1, doing: 1, returned: 1, review: 2, approved: 3, sent: 3, passed: 4, final: 5 }
+const STEP_OF = { nolead: 0, unacked: 0, nofocal: 0, ready: 1, doing: 1, returned: 1, review: 2, approved: 3, sent: 3, inflow: 3, passed: 4, final: 5 }
 
-export function WorkSteps({ code, status, overdue }) {
-  const cur = STEP_OF[status] ?? 0
+export function WorkSteps({ code, no, status, overdue }) {
+  const { state } = useStore()
+  // kỳ đang chấm mà tiêu chí chưa có kết quả (chưa chấm, hoặc đã bỏ chấm) thì bước chấm chưa xong, dù minh chứng đã duyệt
+  const wait = status === 'approved' && isScoring(state.rounds.find((r) => r.id === state.activeRoundId)) && critOf(state.overrides, code, no).level <= targetOf(state) && !state.assessments[state.activeRoundId]?.[critKey(code, no)]?.result
+  const cur = wait ? 2 : (STEP_OF[status] ?? 0)
   const warn = status === 'returned' || overdue
   return (
     <ol className="work-steps" aria-label="Các bước thực hiện">
@@ -114,7 +118,9 @@ export function WorkSteps({ code, status, overdue }) {
           <span className="step-t">{t}</span>
           {i === cur && (
             <span className="step-sub">
-              {status === 'approved' ? (
+              {wait ? (
+                'Chờ khoa chấm'
+              ) : status === 'approved' ? (
                 <a href={`#/standards/${code}?tab=dossier`} onClick={() => window.scrollTo(0, 0)}>
                   Chờ khoa gửi hồ sơ
                 </a>
@@ -191,7 +197,7 @@ export function CritBar({ code, cr, r, openTasks = 0, onResp, onTask }) {
 
   // Việc cần làm tiếp theo: tối đa 2 nút, nút đầu là nút chính
   const next = []
-  if (r.lead && needsAck(r) && manage) next.push(['Nhận phân công', Check, () => api.ackResp(r.ackKey, 'accepted'), `Khoa nhận chủ trì ${scopeLabel(r.ackKey)}`])
+  if (r.lead && needsAck(r) && isUnitHead(me, r)) next.push(['Nhận phân công', Check, () => api.ackResp(r.ackKey, 'accepted'), `Khoa nhận chủ trì ${scopeLabel(r.ackKey)}`])
   else if (r.lead && !r.focal && manage) next.push(['Chỉ định đầu mối', UserCheck, onResp])
   if (r.focal && can && status === 'ready') next.push(['Bắt đầu', Play, () => api.setWork(k, { status: 'doing' }, `Bắt đầu thực hiện ${lbl}`)])
   const approve = canApproveWork(me, c, w) && status === 'review'
@@ -249,10 +255,10 @@ export function CritBar({ code, cr, r, openTasks = 0, onResp, onTask }) {
           <Menu items={menu} />
         </span>
       </div>
-      <WorkSteps code={code} status={status} overdue={overdue} />
+      <WorkSteps code={code} no={cr.no} status={status} overdue={overdue} />
       {grade && (
         <div className="callout small">
-          {personName(state, w.submittedBy)} đã nộp minh chứng. Xem ở phần dưới rồi bấm <b>Đ</b> hoặc <b>KĐ</b> ở đầu dòng: chấm xong là duyệt. Chưa đủ thì bấm Trả lại.
+          {personName(state, w.submittedBy)} đã nộp minh chứng. Xem ở phần dưới rồi bấm <b>Đạt</b> hoặc <b>Không đạt</b> ở đầu dòng: chấm xong là duyệt. Chưa đủ thì bấm Trả lại.
         </div>
       )}
       <ReqNote req={r.req} />
@@ -371,7 +377,7 @@ export function WorkModal({ mode, c, keys, onClose }) {
         </Field>
       )}
       {mode === 'due' && (
-        <Field label="Hạn hoàn thành" hint="Để trống để dùng hạn riêng của tiêu chuẩn, nếu không có thì theo mốc ở Lộ trình.">
+        <Field label="Hạn hoàn thành" hint={pastDue({ due }) || 'Để trống để dùng hạn riêng của tiêu chuẩn, nếu không có thì theo mốc ở Lộ trình.'}>
           <DateInput value={due} onChange={(e) => setDue(e.target.value)} />
         </Field>
       )}
@@ -429,7 +435,7 @@ export function SupportModal({ c, onClose }) {
           placeholder="VD: cung cấp số liệu thời gian chờ khám quý IV; lắp đặt kiosk tại sảnh khu khám bệnh"
         />
       </Field>
-      <Field label="Hạn">
+      <Field label="Hạn" hint={pastDue(f)}>
         <DateInput value={f.due} min={todayISO()} onChange={(e) => set('due', e.target.value)} />
       </Field>
       <div className="field">
@@ -493,9 +499,12 @@ export function SupportActions({ q }) {
           <button className="btn sm primary" onClick={() => setAct('accept')}>
             Nhận & cử người
           </button>
-          <button className="btn sm" onClick={() => setAct('reject')}>
-            Từ chối
-          </button>
+          {/* Phòng QLCL đã yêu cầu thực hiện thì không từ chối lại được */}
+          {!q.arbitrated && (
+            <button className="btn sm" onClick={() => setAct('reject')}>
+              Từ chối
+            </button>
+          )}
         </>
       )}
       {q.status === 'accepted' && canFinishSupport(me, q) && (

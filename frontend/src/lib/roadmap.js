@@ -4,7 +4,10 @@ import { officialStats } from './dossier.js'
 import { latestMetrics, metricOk } from './metrics.js'
 import { assignmentOf } from './perm.js'
 import { allCriteriaResp, resolveResp, respProgress } from './resp.js'
-import { QUALITY, critsOf, passOf, standardStats } from './rules.js'
+import { QUALITY, critsOf, passOf, standardStats, todayISO } from './rules.js'
+
+// Buổi tập huấn ngày sau hôm nay mới là dự kiến, chưa tính ai đã dự
+export const isHeld = (s) => !(s.date > todayISO())
 
 // Kỳ tạo sẵn từ trước chưa ghi mốc: 'r-nen' là kỳ tự đánh giá nền
 export const milestoneOf = (r) => r.milestone ?? (r.id === 'r-nen' ? 'm3' : '')
@@ -78,7 +81,7 @@ export function milestoneStats(state) {
   const official = officialStats(state, STANDARDS, base)
   const failed = first.filter((c) => c.a?.result === 'khongdat').length
   const assign = state.rounds.find((r) => r.kind === 'assign')?.id || state.activeRoundId
-  const trained = new Set(state.milestones.find((m) => m.id === 'm2')?.sessions?.flatMap((s) => s.people))
+  const trained = new Set(state.milestones.find((m) => m.id === 'm2')?.sessions?.filter(isHeld).flatMap((s) => s.people))
 
   const out = {
     m1: assigned(assign),

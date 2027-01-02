@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
-import { Plus, Pencil, CheckCircle2, Circle, Clock } from 'lucide-react'
+import { Plus, Pencil, Trash2, CheckCircle2, Circle, Clock } from 'lucide-react'
 import { useStore, useMe, canManageAll, assignmentOf, saveBlock, unitName } from '../store'
 import { DOC_STATUS } from './Documents'
 import { PHASES, ROUND_PLAN, STANDARDS, TCCS_VERSION, phaseDue, phaseOf } from '../data/catalog'
 import { belowStandard, fmtDate, daysLeft, passIssue, passOf, pct, standardStats } from '../lib/rules'
 import { isOwnMilestone, milestoneStats, ownRoundOf, roundOf } from '../lib/roadmap'
 import { Table } from '../components/DataTable'
-import { say, Empty, Modal, DateInput, Field, Progress, Options, ModalFoot, PageHead, Select, need } from '../components/ui'
+import { ask, say, Empty, Modal, DateInput, Field, Progress, Options, ModalFoot, PageHead, Select, need } from '../components/ui'
 import { RoundFields, RoundModal } from '../components/Rounds'
 import Trainings from '../components/Trainings'
 import TaskModal, { newTask } from '../components/TaskModal'
@@ -131,12 +131,21 @@ export default function Roadmap() {
                     <button className="btn sm" onClick={() => setTask(newTask(state, { title: m.title, due: m.due }))}>
                       Giao việc
                     </button>
-                    <Select value={m.status} onChange={(e) => api.saveMilestone({ ...m, status: e.target.value }, m)}>
+                    <Select aria-label={`Trạng thái: ${m.title || m.name}`} value={m.status} onChange={(e) => api.saveMilestone({ ...m, status: e.target.value }, m)}>
                       <Options items={Object.entries(MS)} />
                     </Select>
                     <button className="icon-btn" onClick={() => setEdit(m)} aria-label="Sửa">
                       <Pencil size={15} />
                     </button>
+                    {isOwnMilestone(m.id) && (
+                      <button
+                        className="icon-btn subtle"
+                        aria-label={`Xóa mốc ${m.title}`}
+                        onClick={async () => (await ask('Xóa mốc', `Xóa mốc "${m.title}"?${ownRoundOf(state, m.id) ? ` Đợt "${ownRoundOf(state, m.id).name}" của mốc vẫn giữ ở Kỳ đánh giá.` : ''}`, { danger: true })) && api.deleteMilestone(m)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -207,6 +216,9 @@ const ROUND_KIND = [[null, 'Không'], ['', 'Đánh giá theo mức'], ['assign',
 function MilestoneModal({ m: init, onClose }) {
   const { state, api } = useStore()
   const [m, setM] = useState(init)
+  const [labeled, setLabeled] = useState(false)
+  // đổi hạn mà không sửa thời hạn hiển thị thì bỏ chữ cũ, để hiện đúng ngày hạn mới
+  const label = labeled || m.due === init.due ? m.label : ''
   const [r, setR] = useState({ kind: null, name: '', start: '', date: '', target: 3, scope: 'Toàn viện', basis: '', version: TCCS_VERSION, copyFrom: state.rounds.findLast((x) => x.kind !== 'assign')?.id || '' })
   const set = (k) => (e) => setM({ ...m, [k]: e.target.value })
   const setRound = (k) => (e) => setR({ ...r, [k]: e.target.value })
@@ -224,9 +236,10 @@ function MilestoneModal({ m: init, onClose }) {
           onClose={onClose}
           why={need(!m.title.trim() && 'nội dung', !m.due && 'hạn') || (badDates ? 'Ngày bắt đầu đang sau hạn' : adding && passIssue(r))}
           onClick={() => {
-            const block = saveBlock('milestones', m, init)
+            const next = { ...m, label }
+            const block = saveBlock('milestones', next, init)
             if (block) return say(block)
-            api.saveMilestone(m, init, adding ? round : undefined)
+            api.saveMilestone(next, init, adding ? round : undefined)
             onClose()
           }}
         >
@@ -285,8 +298,8 @@ function MilestoneModal({ m: init, onClose }) {
       <details className="goal-sec" open={!!init.id}>
         <summary>Thông tin thêm</summary>
         <div className="form-grid">
-          <Field label="Thời hạn hiển thị" hint="Bỏ trống thì hiện ngày hạn.">
-            <input value={m.label} onChange={set('label')} placeholder="VD: Quý IV/2028" />
+          <Field label="Thời hạn hiển thị" hint="Bỏ trống thì hiện ngày hạn. Đổi hạn thì chữ cũ tự bỏ.">
+            <input value={label} onChange={(e) => (setLabeled(true), setM({ ...m, label: e.target.value }))} placeholder="VD: Quý IV/2028" />
           </Field>
           <Field label="Trạng thái">
             <Select value={m.status} onChange={set('status')}>

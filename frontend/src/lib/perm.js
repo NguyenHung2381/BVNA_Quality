@@ -2,7 +2,7 @@
 import { DEFAULT_ASSIGN } from '../data/catalog.js'
 import { resolveResp } from './resp.js'
 import { isScoring, scopeOf } from './rules.js'
-import { HEAD_ROLES, inTeam, isHeadTask, isLeadTask } from './taskflow.js'
+import { HEAD_ROLES, descendantsOf, hasProof, inTeam, isHeadTask, isLeadTask } from './taskflow.js'
 
 export function assignmentOf(state, code, round = state.activeRoundId) {
   const s = scopeOf(state.overrides[code], round)
@@ -23,6 +23,11 @@ export const can = (u, key) => !!u && (u.perms?.[key] ?? roleHas(u.role, key))
 
 export const canReview = (u) => can(u, 'review')
 export const canManageOrg = (u) => can(u, 'org')
+// Chỉ lưu quyền riêng khác với vai trò
+export function ownPerms(role, perms) {
+  const own = Object.entries(perms || {}).filter(([k, on]) => on !== roleHas(role, k))
+  return own.length ? Object.fromEntries(own) : undefined
+}
 // Phân công, thẩm định cần thấy mọi đơn vị nên kèm luôn quyền xem
 export const canViewAll = (u) => canManageAll(u) || can(u, 'viewAll') || can(u, 'assign') || can(u, 'review')
 // Bật, tắt quyền riêng: chỉ người quản lý tài khoản theo vai trò, không phải người được cấp thêm quyền này
@@ -62,6 +67,9 @@ export const canSetLead = (u) => can(u, 'assign')
 // Chỉ định đầu mối, nhận / trả lại: trưởng khoa đang chủ trì phạm vi đó (hoặc QLCL)
 export const canManageScope = (u, leadUnit) => canManageAll(u) || (u?.role === 'manager' && !!leadUnit && u.unitId === leadUnit)
 
+// Xóa văn bản: bản đã từng ban hành thì chỉ trưởng đơn vị soạn thảo, Phòng QLCL, Ban Giám đốc
+export const canDeleteDoc = (u, d) => canManageScope(u, d.unitId) || ((d.unitId === u.unitId || d.createdBy === u.id) && ![d, ...(d.versions || [])].some((v) => ['issued', 'expired'].includes(v.status)))
+
 // Đổi người trong Mạng lưới QLCL của đơn vị: đầu mối được làm, nộp minh chứng tiêu chí đơn vị chủ trì, nên quyền theo phân công chứ không theo quản lý tài khoản
 export const canManageNetwork = (u, unitId) => canSetLead(u) || canManageScope(u, unitId)
 
@@ -74,9 +82,9 @@ export const isUnitHead = (u, r) => HEAD_ROLES.includes(u?.role) && u.unitId ===
 export const DIRECT_NOTE = 'Trưởng khoa trực tiếp thực hiện'
 // Duyệt kết quả w đã nộp: người nộp không tự duyệt, trừ trưởng đơn vị trực tiếp làm
 export const canApproveWork = (u, r, w) => canApproveCrit(u, r) && (w?.submittedBy !== u.id || isUnitHead(u, r))
-// Xác nhận hiệu quả cải tiến: không phải người thực hiện. Đóng việc còn cần minh chứng (effectBlock)
-export const canConfirmEffect = (u, t) => (canReview(u) || u.role === 'leader') && !!t.capa && t.status === 'done' && t.assigneeId !== u.id && !t.capa.effects?.at(-1)?.ok
-export const effectBlock = (t, ok) => (ok && !t.report?.proofs?.length ? 'Việc chưa có minh chứng hoàn thành nên chưa đóng được. Bổ sung ở phần Kết quả và minh chứng của việc.' : null)
+// Xác nhận hiệu quả cải tiến: không phải người thực hiện việc đó hay việc chia ra từ đó. Đóng việc còn cần minh chứng (effectBlock)
+export const canConfirmEffect = (tasks, u, t) => (canReview(u) || u.role === 'leader') && !!t.capa && t.status === 'done' && !t.capa.effects?.at(-1)?.ok && ![t, ...descendantsOf(tasks, t.id)].some((x) => x.assigneeId === u.id)
+export const effectBlock = (tasks, t, ok) => (ok && !hasProof(tasks, t) ? 'Việc chưa có minh chứng hoàn thành. Chọn mở lại việc để người làm bổ sung.' : null)
 export const canRequestSupport = (u, r) => canWorkCrit(u, r)
 export const canHandleSupport = (u, q) => canManageScope(u, q.toUnit)
 export const canFinishSupport = (u, q) => canHandleSupport(u, q) || q.assigneeId === u?.id
@@ -95,6 +103,7 @@ export function canAssignTo(state, u, assigneeId) {
 }
 
 export function canEditTask(u, t) {
+  if (t.status === 'done') return canCloseTask(u, t) // đã nghiệm thu thì người làm không tự mở lại
   if (canManageAll(u)) return true
   if (t.createdBy === u.id || t.assigneeId === u.id) return true
   if (t.parentId && (t.trackerId === u.id || t.ownerId === u.id)) return true
@@ -103,14 +112,17 @@ export function canEditTask(u, t) {
 
 // Người giao / trưởng đơn vị / QLCL: sửa nội dung, hạn, người làm; nghiệm thu "Hoàn thành"; xóa.
 // Người thực hiện và người theo dõi chỉ cập nhật tiến độ, chuyển đến "Chờ nghiệm thu".
-// Trưởng đơn vị không tự nghiệm thu nhiệm vụ cấp trên giao cho chính mình.
+// Không ai tự nghiệm thu việc người khác giao cho chính mình, kể cả Phòng QLCL, Ban Giám đốc. Việc tự giao cho mình thì được.
 export function canCloseTask(u, t) {
-  if (canManageAll(u)) return true
   if (t.createdBy === u.id) return true
   if (t.assigneeId === u.id) return false
+  if (canManageAll(u)) return true
   if (t.ownerId === u.id) return true
   return u.role === 'manager' && t.unitId === u.unitId
 }
+
+// Việc khắc phục Ban Giám đốc giao: trưởng khoa vẫn sửa nội dung, nghiệm thu, nhưng không xóa, không đổi hạn
+export const isOrdered = (state, u, t) => !!t.capa && u.role === 'manager' && t.createdBy !== u.id && state.people.find((p) => p.id === t.createdBy)?.role === 'leader'
 
 // Chia tiếp việc được giao: trưởng khoa → tổ trưởng, nhân viên; tổ trưởng → nhân viên trong tổ
 export const canDelegate = (state, u, t) =>

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { ClipboardCheck, CheckCircle2, AlertTriangle, ChevronRight, Target, Send, UserRound } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { useStore, useMe, assignmentOf, unitName } from '../store'
 import { STANDARDS, META, phaseDue } from '../data/catalog'
 import { dossierOf, filterStds, officialStats } from '../lib/dossier'
+import { END, START, orderOf } from '../lib/flow'
 import { add, belowStandard, blank, hospitalStats, passOf, passText, targetTotals, QUALITY, pct, isOverdue, daysLeft, fmtDate, riskOf, isHighRisk } from '../lib/rules'
 import { Table } from '../components/DataTable'
 import { Stat, ResultBar, QualityBadge, ScopeFilter, Tabs, go, Progress, PageHead } from '../components/ui'
@@ -23,6 +24,14 @@ export default function Dashboard() {
   const assess = state.assessments[state.activeRoundId] || {}
   const [scope, setScope] = useState({ unit: '', prio: '' })
   const [picked, setPicked] = useState(null)
+  // liên kết mang theo phạm vi đang lọc để danh sách mở ra đúng số vừa bấm
+  const link = (path, params) => {
+    const [unit, prio] = { '/standards': ['lead', 'priority'], '/assign': ['u'] }[path] || ['unit', 'prio']
+    const q = new URLSearchParams(params)
+    if (scope.unit) q.set(unit, scope.unit)
+    if (scope.prio && prio) q.set(prio, scope.prio)
+    return path + (String(q) && `?${q}`)
+  }
   const scoped = !!(scope.unit || scope.prio)
   const stds = useMemo(() => filterStds(state, scope), [state, scope])
   const inScope = (code) => !scoped || stds.some((s) => s.code === code)
@@ -34,6 +43,8 @@ export default function Dashboard() {
   const prevRound = assigning ? null : state.rounds.slice(0, state.rounds.indexOf(round)).findLast((r) => r.kind !== 'assign')
   const Hprev = useMemo(() => (prevRound ? hospitalStats(state.assessments[prevRound.id] || {}, state.overrides, prevRound.id, stds, passOf(prevRound)) : null), [prevRound, state.assessments, state.overrides, stds])
   const t = targetTotals(H, round)
+  const target = round?.target || 3
+  const levels = target < 3 && { level: '12'.slice(0, target) } // số tiêu chí chỉ tính các mức kỳ phải đánh giá
   const assessed = t.total - t.chua
   const delta = Hprev ? t.dat - targetTotals(Hprev, round).dat : null
 
@@ -49,19 +60,25 @@ export default function Dashboard() {
 
   const left = assigning ? respProgress(state, round.id).left.filter((x) => inScope(x.code)) : []
   const lacking = (...keys) => left.filter((x) => x.missing.some((k) => keys.includes(k))).length
-  const dossiers = (...status) => stds.filter((s) => assignmentOf(state, s.code).applicable && status.includes(dossierOf(state, s.code)?.status)).length
+  const sent = stds.filter((s) => assignmentOf(state, s.code).applicable).map((s) => dossierOf(state, s.code))
+  const dossiers = (...status) => sent.filter((d) => status.includes(d?.status)).length
   const p1 = stds.filter((s) => assignmentOf(state, s.code).priority === 1 && assignmentOf(state, s.code).applicable)
 
   // [số lượng, màu, nội dung, ghi chú, trang xử lý]; mục bằng 0 hoặc không có quyền mở thì ẩn
   const todo = [
-    [esc.filter((e) => e.level >= 2).length, 'critical', 'việc đã báo vượt cấp', 'Quá hạn trên 7 ngày, báo vướng mắc hoặc khoa chưa nhận phân công', '/progress?tab=esc'],
-    [W.filter((c) => c.applicable && c.a.result === 'khongdat' && isHighRisk(riskOf(c.a.freq, c.a.impact))).length, 'critical', 'tiêu chí Không đạt có nguy cơ Cao / Rất cao', 'Cần quyết định khắc phục', '/risks'],
-    [assigning ? 0 : p1.filter((s) => belowStandard(H.per[s.code].quality)).length, 'warning-ink', 'tiêu chuẩn Ưu tiên 1 chưa đạt Mức Tiêu chuẩn', `An toàn người bệnh, hạn văn bản Mức 1: ${fmtDate(phaseDue(state, 1))}`, '/standards?phase=1'],
-    [lacking('scope', 'lead', 'leader', 'sent'), 'warning-ink', 'tiêu chuẩn chưa giao xong', 'Thiếu phạm vi, đơn vị chủ trì, lãnh đạo chỉ đạo hoặc chưa gửi khoa', '/assign?gap=todo'],
-    [leadScopes(state).filter((s) => s.ack?.status === 'transfer' && inScope(s.code)).length, 'warning-ink', 'phần khoa trả lại, chờ giao lại', '', '/assign?gap=transfer'],
+    [esc.filter((e) => e.level >= 2).length, 'critical', 'việc đã báo vượt cấp', 'Quá hạn trên 7 ngày, báo vướng mắc hoặc khoa chưa nhận phân công', link('/progress', { tab: 'esc', lv: 2 })],
+    [W.filter((c) => c.applicable && c.level <= target && c.a.result === 'khongdat' && isHighRisk(riskOf(c.a.freq, c.a.impact))).length, 'critical', 'tiêu chí Không đạt có nguy cơ Cao / Rất cao', 'Cần quyết định khắc phục', link('/risks', { high: target })],
+    [assigning ? 0 : p1.filter((s) => belowStandard(H.per[s.code].quality)).length, 'warning-ink', 'tiêu chuẩn Ưu tiên 1 chưa đạt Mức Tiêu chuẩn', `An toàn người bệnh, hạn văn bản Mức 1: ${fmtDate(phaseDue(state, 1))}`, link('/standards', { priority: 1, quality: 'below' })],
+    [lacking('scope', 'lead', 'leader', 'sent'), 'warning-ink', 'tiêu chuẩn chưa giao xong', 'Thiếu phạm vi, đơn vị chủ trì, lãnh đạo chỉ đạo hoặc chưa gửi khoa', link('/assign', { gap: 'todo' })],
+    [leadScopes(state).filter((s) => s.ack?.status === 'transfer' && inScope(s.code)).length, 'warning-ink', 'phần khoa trả lại, chờ giao lại', '', link('/assign', { gap: 'transfer' })],
     [support.filter((q) => q.status === 'rejected' && !q.arbitrated).length, 'warning-ink', 'yêu cầu hỗ trợ bị từ chối, chờ phân xử', '', '/assign'],
-    [dossiers('submitted', 'reviewing'), 'blue', 'hồ sơ chờ thẩm định', '', '/review'],
-    [dossiers('pending'), 'blue', 'hồ sơ chờ Ban Giám đốc phê duyệt', '', '/review'],
+    // kỳ có quy trình tự thiết kế thì đếm theo từng bước của sơ đồ
+    ...(round?.flow
+      ? orderOf(round.flow).filter((s) => ![START, END].includes(s.id)).map((s) => [sent.filter((d) => d?.step === s.id).length, 'blue', `hồ sơ ở bước ${s.name}`, '', link('/review', { status: s.id })])
+      : [
+          [dossiers('submitted', 'reviewing'), 'blue', 'hồ sơ chờ thẩm định', '', link('/review')],
+          [dossiers('pending'), 'blue', 'hồ sơ chờ Ban Giám đốc phê duyệt', '', link('/review', { status: 'pending' })],
+        ]),
   ].filter(([n, , , , to]) => n && canOpen(state, me, to))
   const milestones = state.milestones.filter((m) => m.status !== 'done').slice(0, 3)
 
@@ -90,8 +107,6 @@ export default function Dashboard() {
           <>
             <Stat
               label="Đã phân công đủ"
-              icon={ClipboardCheck}
-              tone="blue"
               value={`${stds.length - left.length}/${stds.length}`}
               sub={
                 <>
@@ -99,25 +114,21 @@ export default function Dashboard() {
                   tiêu chuẩn đủ đơn vị, lãnh đạo, đầu mối
                 </>
               }
-              onClick={() => go('/assign?gap=todo')}
+              onClick={() => go(link('/assign', { gap: 'todo' }))}
             />
-            <Stat label="Chờ khoa xác nhận" icon={Send} tone="warning-ink" value={lacking('ack')} sub="tiêu chuẩn khoa chưa nhận" onClick={() => go('/assign?gap=pending')} />
-            <Stat label="Chưa đủ đầu mối" icon={UserRound} tone="warning-ink" value={lacking('focal')} sub="tiêu chuẩn còn thiếu người làm" onClick={() => go('/assign?gap=nofocal')} />
+            <Stat label="Chờ khoa xác nhận" tone="warning-ink" value={lacking('ack')} sub="tiêu chuẩn khoa chưa nhận" onClick={() => go(link('/assign', { gap: 'pending' }))} />
+            <Stat label="Chưa đủ đầu mối" tone="warning-ink" value={lacking('focal')} sub="tiêu chuẩn còn thiếu người làm" onClick={() => go(link('/assign', { gap: 'nofocal' }))} />
           </>
         ) : (
           <>
             <Stat
               label={scoped ? 'Mức thấp nhất trong phạm vi' : O.ready ? 'Mức chất lượng đã phê duyệt' : 'Mức chất lượng dự kiến'}
-              icon={Target}
-              tone="blue"
               value={H.hospital === 'thieu' ? 'Chưa xếp' : QUALITY[H.hospital].short}
               sub={`${O.approved}/${O.total} hồ sơ đã phê duyệt`}
-              onClick={() => go('/review')}
+              onClick={() => go(link('/review'))}
             />
             <Stat
               label="Tiến độ tự đánh giá"
-              icon={ClipboardCheck}
-              tone="blue"
               value={pct(assessed / (t.total || 1))}
               sub={
                 <>
@@ -125,11 +136,10 @@ export default function Dashboard() {
                   {assessed.toLocaleString('vi-VN')}/{t.total.toLocaleString('vi-VN')} tiêu chí đã chấm
                 </>
               }
-              onClick={() => go('/standards')}
+              onClick={() => go(link('/standards', { ...levels }))}
             />
             <Stat
               label="Tiêu chí Đạt"
-              icon={CheckCircle2}
               tone="good"
               value={t.dat.toLocaleString('vi-VN')}
               sub={
@@ -143,17 +153,16 @@ export default function Dashboard() {
                   )}
                 </>
               }
-              onClick={() => go('/standards?result=dat')}
+              onClick={() => go(link('/standards', { result: 'dat', ...levels }))}
             />
           </>
         )}
         <Stat
           label="Quá hạn, vướng mắc"
-          icon={AlertTriangle}
           tone={esc.length ? 'critical' : 'good'}
           value={esc.length.toLocaleString('vi-VN')}
           sub={`${openTasks.length} công việc đang mở`}
-          onClick={() => go('/progress?tab=esc')}
+          onClick={() => go(link('/progress', { tab: 'esc' }))}
         />
       </div>
 
@@ -164,8 +173,8 @@ export default function Dashboard() {
           </div>
           {!todo.length && <div className="muted">Không có việc cần xử lý.</div>}
           <div className="list">
-            {todo.map(([n, tone, text, sub, to]) => (
-              <a key={text} className="list-row" href={`#${to}`}>
+            {todo.map(([n, tone, text, sub, to], i) => (
+              <a key={i} className="list-row" href={`#${to}`}>
                 <b className={`todo-n tone-text-${tone}`}>{n.toLocaleString('vi-VN')}</b>
                 <span className="grow">
                   {text}
@@ -180,7 +189,7 @@ export default function Dashboard() {
         <section className="card">
           <div className="card-head">
             <h2>Khoa cần chú ý</h2>
-            <a className="small" href="#/progress?tab=rank">
+            <a className="small" href={`#${link('/progress', { tab: 'rank' })}`}>
               Xếp hạng đầy đủ
             </a>
           </div>
@@ -229,17 +238,17 @@ export default function Dashboard() {
 
       <section className="card dash-detail">
         <Tabs value={tab} onChange={setPicked} items={tabs} />
-        {tab === 'chapter' && <Chapters H={H} stds={stds} />}
-        {tab === 'unit' && <Units W={W} stds={stds} openTasks={openTasks} assigning={assigning} />}
+        {tab === 'chapter' && <Chapters H={H} stds={stds} link={link} />}
+        {tab === 'unit' && <Units W={W} stds={stds} openTasks={openTasks} assigning={assigning} link={link} />}
         {tab === 'level' && <Levels H={H} O={O} pass={passOf(round)} />}
         {tab === 'p1' && <PriorityOne H={H} stds={p1} />}
-        {tab === 'funnel' && <FunnelChart F={funnel(W)} compact onPick={(k) => go(`/progress?stage=${k}`)} />}
+        {tab === 'funnel' && <FunnelChart F={funnel(W)} compact onPick={(k) => go(link('/progress', { stage: k }))} />}
       </section>
     </div>
   )
 }
 
-function Chapters({ H, stds }) {
+function Chapters({ H, stds, link }) {
   const { state } = useStore()
   const rows = Object.entries(META.chapters)
     .map(([ch, c]) => {
@@ -252,13 +261,13 @@ function Chapters({ H, stds }) {
       <Table
         rows={rows}
         rowKey={(x) => x.ch}
-        onRow={({ ch }) => go(`/standards?chapter=${ch}`)}
+        onRow={({ ch }) => go(link('/standards', { chapter: ch }))}
         cols={[
           {
             head: 'Chương',
             cell: ({ ch, title }) => (
               <>
-                <a href={`#/standards?chapter=${ch}`}>Chương {ch}</a>. {title}
+                <a href={`#${link('/standards', { chapter: ch })}`}>Chương {ch}</a>. {title}
               </>
             ),
           },
@@ -272,7 +281,7 @@ function Chapters({ H, stds }) {
   )
 }
 
-function Units({ W, stds, openTasks, assigning }) {
+function Units({ W, stds, openTasks, assigning, link }) {
   const { state } = useStore()
   const m = {}
   const row = (id) => (m[id || '—'] ||= { id, stds: 0, sum: blank(), tasks: 0, overdue: 0 })
@@ -293,9 +302,9 @@ function Units({ W, stds, openTasks, assigning }) {
         className="compact"
         rows={Object.values(m).sort((a, b) => left(a) - left(b))}
         rowKey={(u) => u.id || '—'}
-        onRow={(u) => go(`/standards?unit=${u.id || ''}`)}
+        onRow={(u) => go(link('/standards', { own: u.id || '' }))}
         cols={[
-          { head: 'Đơn vị chủ trì', cell: (u) => (u.id ? <a href={`#/standards?unit=${u.id}`}>{unitName(state, u.id)}</a> : 'Chưa xác định') },
+          { head: 'Đơn vị chủ trì', cell: (u) => (u.id ? <a href={`#${link('/standards', { own: u.id })}`}>{unitName(state, u.id)}</a> : 'Chưa xác định') },
           { head: 'Tiêu chuẩn', className: 'num', cell: (u) => u.stds },
           { head: 'Tiêu chí', className: 'num', cell: (u) => u.sum.total },
           !assigning && { head: 'Kết quả tiêu chí', width: '30%', cell: (u) => <ResultBar c={u.sum} height={8} /> },

@@ -32,12 +32,26 @@ export function safeUrl(url) {
   }
 }
 
-export const badLink = (p) => p.type === 'link' && !!p.url?.trim() && !safeUrl(p.url)
+// Đường dẫn sai, hoặc đã ghi tên mà chưa có địa chỉ (dòng trống hẳn thì cleanReport bỏ)
+export const badLink = (p) => p.type === 'link' && !!(p.url?.trim() || p.title?.trim() || p.note?.trim()) && !safeUrl(p.url)
 export const BAD_LINK = 'Sửa hoặc gỡ đường dẫn không hợp lệ'
 // Lý do chưa nộp được, hoặc null
 export const reportBlock = (r) => (r.proofs.some(badLink) ? BAD_LINK : canSubmitReport(r) ? null : NEED_REPORT)
 
 export const proofTitle = (p, documents) => (p.type === 'doc' ? documents.find((d) => d.id === p.docId)?.title || 'Văn bản đã xóa' : p.title || p.name || p.url || 'Minh chứng')
+
+// Nơi đang dùng văn bản làm căn cứ, ở mọi kỳ. Còn nơi dùng thì không xóa được (giao diện và máy chủ dùng chung)
+export function docUses(state, id) {
+  const cites = (x) => !!x.report?.proofs?.some((p) => p.docId === id)
+  const at = (key) => `tiêu chí ${key.replace('#', '.')}`
+  return [
+    ...state.rounds.flatMap((r) => Object.entries(state.assessments[r.id] || {}).filter(([, a]) => a.docIds?.includes(id)).map(([key]) => `${at(key)} (${r.name})`)),
+    ...Object.entries(state.work).filter(([, w]) => cites(w)).map(([key]) => `minh chứng ${at(key)}`),
+    ...Object.entries(state.coop || {}).flatMap(([key, { items }]) => Object.keys(items).filter((no) => cites(items[no])).map((no) => `phần hỗ trợ tiêu chí ${key.split('/').at(-1)}.${no}`)),
+    ...state.tasks.filter(cites).map((t) => `công việc "${t.title}"`),
+    ...state.milestones.filter((m) => m.docIds?.includes(id)).map((m) => `mốc "${m.title}"`),
+  ]
+}
 
 // Bỏ dòng trống trước khi lưu
 export const cleanReport = (r) => ({

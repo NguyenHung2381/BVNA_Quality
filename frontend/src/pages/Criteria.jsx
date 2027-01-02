@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, ClipboardCheck, ListChecks, Pencil, Plus, Upload } from 'lucide-react'
+import { ChevronDown, ChevronRight, Pencil, Plus, Upload } from 'lucide-react'
 import { useStore, assignmentOf, isLocked, personName } from '../store'
 import { STANDARDS, STD_BY_CODE, critKey } from '../data/catalog'
 import { nextNo } from '../lib/criteria'
@@ -42,7 +42,7 @@ export default function Criteria() {
         <div style={{ flex: '1 1 320px' }}>
           <h1>Bộ tiêu chí</h1>
           <div className="muted">
-            Kỳ "{round.name}". Chọn tiêu chí rồi bấm Áp dụng hoặc Không áp dụng. Tiêu chí không áp dụng không hiện ở các trang khác và không tính vào tỷ lệ.{' '}
+            Kỳ "{round.name}". Tiêu chí không áp dụng sẽ ẩn ở các trang khác và không tính vào tỷ lệ.{' '}
             {round.kind === 'assign' ? 'Đang ở đợt phân loại nên ghi cho cả các kỳ chưa chốt.' : 'Chỉ có hiệu lực trong kỳ này.'}
           </div>
         </div>
@@ -59,10 +59,10 @@ export default function Criteria() {
       </div>
 
       <div className="stats">
-        <Stat label="Tiêu chí áp dụng" icon={ListChecks} tone="blue" value={`${num(t.total)}/${num(all)}`} sub={`${pct(t.total / all, 1)} bộ tiêu chí`} onClick={() => setShow('on')} />
-        <Stat label="Không áp dụng" icon={CircleSlash} tone="muted" value={num(all - t.total)} sub={`${pct(1 - t.total / all, 1)} bộ tiêu chí`} onClick={() => setShow('off')} />
-        <Stat label="Đã đánh giá" icon={ClipboardCheck} tone="blue" value={num(t.total - t.chua)} sub={`${pct(t.total ? (t.total - t.chua) / t.total : 0, 1)} số tiêu chí áp dụng`} />
-        <Stat label="Đạt" icon={CheckCircle2} tone="good" value={num(t.dat)} sub={`${pct(t.total ? t.dat / t.total : 0, 1)} số tiêu chí áp dụng`} />
+        <Stat label="Tiêu chí áp dụng" value={`${num(t.total)}/${num(all)}`} sub={`${pct(t.total / all, 1)} bộ tiêu chí`} onClick={() => setShow('on')} />
+        <Stat label="Không áp dụng" value={num(all - t.total)} sub={`${pct(1 - t.total / all, 1)} bộ tiêu chí`} onClick={() => setShow('off')} />
+        <Stat label="Đã đánh giá" value={num(t.total - t.chua)} sub={`${pct(t.total ? (t.total - t.chua) / t.total : 0, 1)} số tiêu chí áp dụng`} />
+        <Stat label="Đạt" tone="good" value={num(t.dat)} sub={`${pct(t.total ? t.dat / t.total : 0, 1)} số tiêu chí áp dụng`} />
       </div>
 
       {round.status === 'closed' ? (

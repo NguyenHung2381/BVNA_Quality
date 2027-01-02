@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Pencil, Plus, UserCheck, Users } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { useStore, useMe, canManageNetwork, canManageOrg, saveBlock } from '../store'
 import { fold } from '../data/catalog'
+import { refresh } from '../lib/sync'
 import { networkOf } from '../lib/resp'
 import { say, Avatar, Modal, Stat, SearchBox, PageHead } from '../components/ui'
 import DataTable from '../components/DataTable'
@@ -26,11 +27,11 @@ export default function NetworkPage() {
 
   return (
     <div className="page">
-      <PageHead title="Mạng lưới quản lý chất lượng" sub="Mỗi khoa, phòng có ít nhất một người. Đầu mối trực tiếp phụ trách mọi tiêu chí đơn vị chủ trì mà chưa chỉ định người riêng." />
+      <PageHead title="Mạng lưới quản lý chất lượng" sub="Đầu mối trực tiếp phụ trách mọi tiêu chí đơn vị chủ trì chưa chỉ định người riêng." />
 
       <div className="stats">
-        <Stat label="Khoa, phòng có đầu mối" value={`${need - gaps}/${need}`} icon={UserCheck} tone={gaps ? 'warning-ink' : 'good'} />
-        <Stat label="Người trong mạng lưới" value={all.reduce((n, r) => n + r.list.length, 0)} icon={Users} tone="blue" />
+        <Stat label="Khoa, phòng có đầu mối" value={`${need - gaps}/${need}`} tone={gaps ? 'warning-ink' : 'good'} />
+        <Stat label="Người trong mạng lưới" value={all.reduce((n, r) => n + r.list.length, 0)} />
       </div>
 
       <div className="filters card">
@@ -91,7 +92,8 @@ function NetworkModal({ unit, onClose }) {
   const [adding, setAdding] = useState(false)
   const staff = state.people.filter((p) => p.unitId === unit.id)
 
-  const save = () => {
+  const save = async () => {
+    if (!(await refresh())) return
     const form = { ...unit, network: ids.filter((id) => staff.some((p) => p.id === id)) }
     const block = saveBlock('units', form, unit)
     if (block) return say(block)

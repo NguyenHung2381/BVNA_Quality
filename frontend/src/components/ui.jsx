@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { Component, Fragment, useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { X, CalendarDays, CheckCircle2, XCircle, CircleDashed, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import { fold } from '../data/catalog'
-import { getSnapshot, saveFrom } from '../lib/sync'
-import { RESULTS, RISK, RISK_MATRIX, FREQ, IMPACT, TASK_STATUS, QUALITY, fmtDate, shiftDay, toMonth } from '../lib/rules'
+import { getSnapshot, refresh, saveFrom } from '../lib/sync'
+import { RESULTS, RISK, RISK_MATRIX, FREQ, IMPACT, TASK_STATUS, QUALITY, fmtDate, isOverdue, shiftDay, toMonth } from '../lib/rules'
 
 // ---------- định tuyến đơn giản bằng hash ----------
 export function useHashRoute() {
@@ -31,31 +31,71 @@ export const flip = (k) => (set) => {
   return next
 }
 
-export function Modal({ title, onClose, children, footer, wide, center }) {
-  const back = useRef(null)
+// Trình duyệt hỏi lại khi rời, tải lại trang mà unsaved() còn đúng
+export function useWarnLeave(unsaved) {
   useEffect(() => {
-    // Hộp thoại lồng nhau: Esc chỉ đóng hộp trên cùng
+    const k = (e) => unsaved() && e.preventDefault()
+    window.addEventListener('beforeunload', k)
+    return () => window.removeEventListener('beforeunload', k)
+  })
+}
+
+// Bàn phím của hộp thoại: Tab chạy vòng trong hộp, Esc gọi onEscape, đóng hộp thì trả con trỏ về chỗ mở. back: lớp .modal-back
+const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable=true]'
+export function useModalKeys(back, onEscape) {
+  const [from] = useState(() => document.activeElement)
+  useEffect(() => () => document.activeElement === document.body && from?.focus({ preventScroll: true }), [from])
+  useEffect(() => {
     const k = (e) => {
-      if (e.key !== 'Escape' || [...document.querySelectorAll('.modal-back')].pop() !== back.current) return
-      e.stopImmediatePropagation()
-      onClose()
+      // Hộp thoại lồng nhau: chỉ hộp trên cùng nhận phím
+      if ([...document.querySelectorAll('.modal-back')].pop() !== back.current) return
+      if (e.key === 'Escape' && onEscape) {
+        e.stopImmediatePropagation()
+        onEscape()
+      }
+      if (e.key !== 'Tab' || e.defaultPrevented) return
+      const list = [...back.current.querySelectorAll(TABBABLE)].filter((x) => x.tabIndex >= 0 && !x.matches(':disabled') && x.checkVisibility())
+      const at = document.activeElement
+      if (back.current.contains(at) && at !== (e.shiftKey ? list[0] : list.at(-1))) return
+      e.preventDefault()
+      list.at(e.shiftKey ? -1 : 0)?.focus()
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [onClose])
+  }, [back, onEscape])
+}
+
+// Nút làm đổi nội dung biểu mẫu mà không sinh sự kiện nhập; ô tìm kiếm, phân trang thì không phải nội dung
+const PICKS = '[aria-pressed], .chip-x, .cal-foot button, .picker-bar button'
+const NOT_FORM = '.search, .picker-search, .cal-head, .table-pager'
+// Đã gõ hoặc chọn mà chưa lưu thì Esc, bấm ra ngoài, nút × hỏi lại trước khi đóng.
+// dirty: hộp tự biết còn gì chưa lưu và tự hỏi trong onClose
+export function Modal({ title, onClose, dirty, children, footer, wide, center }) {
+  const back = useRef(null)
+  const touched = useRef(false)
+  const [leaving, setLeaving] = useState(false)
+  const touch = (e) => {
+    if (e.target.closest('.modal') === e.currentTarget && !e.target.closest(NOT_FORM)) touched.current = true
+  }
+  const close = () => (dirty == null && touched.current ? setLeaving(true) : onClose())
+  useModalKeys(back, close)
+  useWarnLeave(() => dirty ?? touched.current)
   return (
-    <div className={`modal-back ${center ? 'center' : ''}`} ref={back} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-label={title}>
-        <div className="modal-head">
-          <h3>{title}</h3>
-          <button className="icon-btn" onClick={onClose} aria-label="Đóng">
-            <X size={18} />
-          </button>
+    <>
+      <div className={`modal-back ${center ? 'center' : ''}`} ref={back} onMouseDown={(e) => e.target === e.currentTarget && close()}>
+        <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onInput={touch} onChange={touch} onClick={(e) => e.target.closest(PICKS) && touch(e)}>
+          <div className="modal-head">
+            <h3>{title}</h3>
+            <button className="icon-btn" onClick={close} aria-label="Đóng">
+              <X size={18} />
+            </button>
+          </div>
+          <div className="modal-body">{children}</div>
+          {footer && <div className="modal-foot">{footer}</div>}
         </div>
-        <div className="modal-body">{children}</div>
-        {footer && <div className="modal-foot">{footer}</div>}
       </div>
-    </div>
+      {leaving && <DiscardModal onDiscard={onClose} onClose={() => setLeaving(false)} />}
+    </>
   )
 }
 
@@ -153,20 +193,15 @@ export function Progress({ value, tone = 'blue', label }) {
   )
 }
 
-export function Stat({ label, value, sub, icon: I, tone, onClick }) {
+// Số 0 luôn hiện màu nhạt, tone chỉ để nhấn số cần chú ý
+export function Stat({ label, value, sub, tone = '', onClick }) {
+  const Tag = onClick ? 'button' : 'div'
   return (
-    <div className={`stat ${onClick ? 'clickable' : ''}`} onClick={onClick}>
-      {I && (
-        <span className={`stat-icon tone-text-${tone || 'muted'}`}>
-          <I size={20} />
-        </span>
-      )}
-      <div className="grow">
-        <div className="stat-value">{value}</div>
-        <div className="stat-label">{label}</div>
-        {sub && <div className="stat-sub">{sub}</div>}
-      </div>
-    </div>
+    <Tag type={onClick && 'button'} className={`stat ${onClick ? 'clickable' : ''}`} onClick={onClick}>
+      <div className="stat-label">{label}</div>
+      <div className={`stat-value tone-text-${value === 0 ? 'muted' : tone}`}>{value}</div>
+      {sub && <div className="stat-sub">{sub}</div>}
+    </Tag>
   )
 }
 
@@ -178,6 +213,27 @@ export function Empty({ icon: I, title, children }) {
       {children && <div className="empty-sub">{children}</div>}
     </div>
   )
+}
+
+// Một phần màn hình hỏng (dữ liệu sai, lỗi vẽ) thì chỉ phần đó báo lỗi, không trắng cả ứng dụng. Đổi key thì thử vẽ lại
+export class ErrorBoundary extends Component {
+  state = { failed: false }
+  static getDerivedStateFromError = () => ({ failed: true })
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      this.props.fallback ?? (
+        <Empty icon={AlertTriangle} title="Không hiện được trang này">
+          Có dữ liệu sai hoặc trang gặp lỗi. Phần khác vẫn dùng được; nếu vẫn bị, báo Phòng QLCL.
+          <div className="flow-gap">
+            <button type="button" className="btn sm" onClick={() => this.setState({ failed: false })}>
+              Thử lại
+            </button>
+          </div>
+        </Empty>
+      )
+    )
+  }
 }
 
 export function Tabs({ value, onChange, items }) {
@@ -221,6 +277,9 @@ export const Why = ({ children }) => (
     {children}
   </span>
 )
+// Lời nhắc dưới ô hạn khi phân việc với hạn đã qua
+export const pastDue = (t) => isOverdue(t) && <span className="tone-text-critical">Hạn này đã qua, người nhận sẽ bị báo trễ ngay. Nên chọn hạn mới.</span>
+
 // need(!ten && 'tên', !han && 'hạn') → 'Còn thiếu: tên, hạn'; đủ thì ''
 export const need = (...missing) => {
   const list = missing.filter(Boolean)
@@ -233,6 +292,7 @@ export const need = (...missing) => {
 export function ModalFoot({ onClose, danger, why, disabled, onClick, children, ...main }) {
   const [opened] = useState(() => getSnapshot().state)
   const save = async (e) => {
+    if (!(await refresh())) return
     try {
       await saveFrom(opened, () => onClick(e))
     } catch (err) {
@@ -271,7 +331,7 @@ export function SearchBox({ onChange, ...input }) {
   return (
     <div className="search inline">
       <Search size={15} />
-      <input {...input} onChange={(e) => onChange(e.target.value)} />
+      <input aria-label={input.placeholder} {...input} onChange={(e) => onChange(e.target.value)} />
     </div>
   )
 }
@@ -321,8 +381,8 @@ export function ResultPicker({ value, onPick, disabled, label }) {
   return (
     <div className="result-ctl" role="group" aria-label={label}>
       {Object.entries(RESULTS).map(([k, v]) => (
-        <button key={k} type="button" disabled={disabled} aria-pressed={value === k} aria-label={v.label} title={v.label} className={`r-${k} ${value === k ? 'on' : ''}`} onClick={() => onPick(k)}>
-          {v.short}
+        <button key={k} type="button" disabled={disabled} aria-pressed={value === k} className={`r-${k} ${value === k ? 'on' : ''}`} onClick={() => onPick(k)}>
+          {v.label}
         </button>
       ))}
     </div>

@@ -1,10 +1,10 @@
 // Đăng nhập, đổi mật khẩu, cấp tài khoản
-import { useState, useSyncExternalStore } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { call, changeTempPassword, getSnapshot, login, logout, subscribe, sync } from '../lib/sync'
-import { ROLES, PERMS, can, canGrant, canManageOrg, canViewAll, personName, roleHas, unitName, useMe, useStore } from '../store'
+import { ROLES, PERMS, can, canGrant, canManageOrg, canViewAll, ownPerms, personName, roleHas, unitName, useMe, useStore } from '../store'
 import { downloadExcel } from '../lib/export'
 import { Table } from './DataTable'
-import { Field, Modal, ModalFoot, Options, Select } from './ui'
+import { Field, Modal, ModalFoot, Options, Select, say, useModalKeys } from './ui'
 
 // Biểu mẫu gọi máy chủ: khóa nút khi đang gửi, hiện lỗi trả về
 function useSubmit(fn) {
@@ -26,9 +26,11 @@ function useSubmit(fn) {
 
 function LoginForm({ expired }) {
   const { busy, error, onSubmit } = useSubmit((f) => login(f.username, f.password))
+  const back = useRef(null)
+  useModalKeys(back)
   return (
-    <div className={expired ? 'modal-back' : 'auth-form'}>
-      <form className="modal login" role="dialog" aria-label="Đăng nhập" onSubmit={onSubmit}>
+    <div className={expired ? 'modal-back' : 'auth-form'} ref={back}>
+      <form className="modal login" role="dialog" aria-modal={expired} aria-label="Đăng nhập" onSubmit={onSubmit}>
         <div className="modal-head">
           <h3>
             {expired ? 'Phiên đã hết hạn' : 'Đăng nhập'}
@@ -68,9 +70,11 @@ const Welcome = ({ children }) => (
 // Lần đăng nhập đầu, hoặc sau khi quản trị đặt lại mật khẩu. over: hiện đè lên màn hình đang làm dở
 function TempPasswordForm({ over }) {
   const { busy, error, onSubmit } = useSubmit((f) => changeTempPassword(f.current, newPassword(f)))
+  const back = useRef(null)
+  useModalKeys(back)
   return (
-    <div className={over ? 'modal-back' : 'auth-form'}>
-      <form className="modal login" role="dialog" aria-label="Đổi mật khẩu tạm" onSubmit={onSubmit}>
+    <div className={over ? 'modal-back' : 'auth-form'} ref={back}>
+      <form className="modal login" role="dialog" aria-modal={over} aria-label="Đổi mật khẩu tạm" onSubmit={onSubmit}>
         <div className="modal-head">
           <h3>Đổi mật khẩu tạm</h3>
         </div>
@@ -83,7 +87,7 @@ function TempPasswordForm({ over }) {
           {error}
         </div>
         <div className="modal-foot">
-          <button type="button" className="btn" onClick={logout}>
+          <button type="button" className="btn" onClick={() => logout().catch((e) => say(`Chưa đăng xuất được: ${e.message}`))}>
             Đăng xuất
           </button>
           <button className="btn primary" disabled={busy}>
@@ -220,12 +224,7 @@ export function RoleFields({ p, setP, init }) {
   const { state } = useStore()
   const me = useMe()
   const roles = canGrant(me) ? Object.keys(ROLES) : canManageOrg(me) ? ['manager', 'teamlead', 'member'] : ['teamlead', 'member']
-  // chỉ ghi phần khác với vai trò
-  const setPerm = (k, on) => {
-    const { [k]: _, ...rest } = p.perms || {}
-    const perms = on === roleHas(p.role, k) ? rest : { ...rest, [k]: on }
-    setP({ ...p, perms: Object.keys(perms).length ? perms : undefined })
-  }
+  const setPerm = (k, on) => setP({ ...p, perms: ownPerms(p.role, { ...p.perms, [k]: on }) })
   const leads = state.people.filter((x) => x.role === 'teamlead' && x.unitId === p.unitId && x.id !== p.id)
   return (
     <>

@@ -39,6 +39,12 @@ create table if not exists activity (
 -- từng trường trước và sau khi đổi, để đối chiếu trong nhật ký
 alter table activity add column if not exists changes jsonb;
 
+-- tên người làm, chỉ ghi khi người đó bị xóa khỏi danh sách nhân sự
+alter table activity add column if not exists user_name text;
+
+-- việc thật sự đã đổi, máy chủ ghi cạnh câu do giao diện gửi lên (factsOf ở lib/records.js)
+alter table activity add column if not exists facts jsonb;
+
 create table if not exists files (
   id          text primary key,
   name        text not null,

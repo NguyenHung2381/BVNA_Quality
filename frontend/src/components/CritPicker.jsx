@@ -14,7 +14,7 @@ export default function CritPicker({ title, sel, setSel, crits, count, note, tab
 
   const qq = fold(q.trim())
   const list = STANDARDS.filter((s) => !chapter || s.chapter === chapter)
-    .map((s) => ({ s, cs: crits(s).filter((c) => (!level || c.level === Number(level)) && (!qq || fold(`${s.code} ${s.title} ${c.text}`).includes(qq))) }))
+    .map((s) => ({ s, cs: crits(s).filter((c) => (!level || c.level === Number(level)) && (!qq || `${s.code}.${c.no}`.startsWith(qq) || fold(`${s.code} ${s.title} ${c.text}`).includes(qq))) }))
     .filter((x) => x.cs.length)
     .map((x) => ({ ...x, keys: x.cs.map((c) => critKey(x.s.code, c.no)) }))
   const all = list.flatMap((x) => x.keys)

@@ -1,7 +1,8 @@
 // Danh sách nhắc việc: mỗi sự kiện có người nhận, hạn và kết quả xử lý. Giao diện và máy chủ (server/policy.js) dùng chung.
 // Danh sách tính từ dữ liệu gốc nên việc đã xong tự mất. Mã sự kiện gồm cả hạn (hoặc lần trả): dời hạn hay trả lại lần nữa thì nhắc lại.
 import { STANDARDS } from '../data/catalog.js'
-import { dossierOf } from './dossier.js'
+import { dossierOf, waitingOn } from './dossier.js'
+import { stepOf } from './flow.js'
 import { assignmentOf, canManageAll } from './perm.js'
 import { ackDue, leadScopes, respProgress, respTodo } from './resp.js'
 import { daysLeft } from './rules.js'
@@ -11,16 +12,20 @@ export const REMIND_KIND = { milestone: 'Mốc kế hoạch', assign: 'Phân cô
 // Nhắc trước hạn bao nhiêu ngày
 const AHEAD = { milestone: 30, round: 14, review: 3, task: 7, support: 7, doc: 30, ack: 1 }
 
+// Yêu cầu hỗ trợ đã tạo công việc cho người được cử thì công việc đó nhắc rồi, không nhắc hai lần
+export const taskReminds = (state, q) => state.tasks.some((t) => t.supportId === q.id && t.due && ['todo', 'doing'].includes(t.status))
+
+// Nhắc việc về hồ sơ có round, codes: kỳ và các tiêu chuẩn chậm, báo cáo dùng để lọc và đếm hồ sơ
 export function remindersOf(state) {
   const out = []
-  const push = (key, kind, title, { person, unit, unsent }, due, to) => out.push({ key, unsent, kind, title, person, unit, due, days: daysLeft(due), to, handled: state.reminders?.[key] })
+  const push = (key, kind, title, { person, people, unit, unsent, round, codes }, due, to) => out.push({ key, unsent, round, codes, kind, title, person, people, unit, due, days: daysLeft(due), to, handled: state.reminders?.[key] })
   const near = (due, ahead) => !!due && daysLeft(due) <= ahead
 
   for (const m of state.milestones) if (m.status !== 'done' && near(m.due, AHEAD.milestone)) push(`milestone/${m.id}/${m.due}`, 'milestone', m.title, { unit: 'QLCL' }, m.due, '/roadmap')
   for (const t of state.tasks)
     if (['todo', 'doing'].includes(t.status) && near(t.due, AHEAD.task)) push(`task/${t.id}/${t.due}`, 'task', t.title, { person: t.assigneeId, unit: t.unitId }, t.due, `/tasks?open=${t.id}`)
   for (const q of state.support)
-    if (['sent', 'accepted'].includes(q.status) && near(q.due, AHEAD.support)) push(`support/${q.id}/${q.due}`, 'support', `Hỗ trợ ${q.code}: ${q.content}`, { person: q.assigneeId, unit: q.toUnit }, q.due, '/unit?tab=support')
+    if (['sent', 'accepted'].includes(q.status) && near(q.due, AHEAD.support) && !taskReminds(state, q)) push(`support/${q.id}/${q.due}`, 'support', `Hỗ trợ ${q.code}: ${q.content}`, { person: q.assigneeId, unit: q.toUnit }, q.due, q.status === 'sent' ? '/unit?tab=support' : `/standards/${q.code}${q.nos?.length ? `?c=${q.nos[0]}` : ''}`) // người được cử không mở được Không gian khoa
   for (const d of state.documents)
     if (d.status === 'issued' && near(d.reviewAt, AHEAD.doc)) push(`doc/${d.id}/${d.reviewAt}`, 'doc', `Rà soát "${d.title}"`, { unit: d.unitId }, d.reviewAt, '/documents')
 
@@ -45,17 +50,19 @@ export function remindersOf(state) {
       const to = `/standards/${code}?tab=dossier`
       if (!a.applicable) continue
       if (!d || d.status === 'partial') (unsent[a.lead || 'QLCL'] ||= []).push(code)
-      else if (d.status === 'returned') push(`dossier/${r.id}/${code}/${d.history.length}`, 'dossier', `Hồ sơ ${code} bị trả, cần bổ sung rồi gửi lại`, { unit: a.lead }, r.date, to)
-      else if (['submitted', 'reviewing'].includes(d.status) && near(d.reviewDue, AHEAD.review)) push(`review/${r.id}/${code}/${d.reviewDue}`, 'dossier', `Thẩm định hồ sơ ${code}`, { person: d.reviewerId, unit: 'QLCL' }, d.reviewDue, to)
+      else if (d.status === 'returned') push(`dossier/${r.id}/${code}/${d.history.length}`, 'dossier', `Hồ sơ ${code} bị trả, cần bổ sung rồi gửi lại`, { unit: a.lead, round: r.id, codes: [code] }, r.date, to)
+      else if (['submitted', 'reviewing'].includes(d.status) && near(d.reviewDue, AHEAD.review)) push(`review/${r.id}/${code}/${d.reviewDue}`, 'dossier', `${stepOf(r.flow, d.step)?.name || 'Thẩm định'} hồ sơ ${code}`, { ...(d.step ? { people: waitingOn(state, code, r.id) } : { person: d.reviewerId, unit: 'QLCL' }), round: r.id, codes: [code] }, d.reviewDue, to)
     }
     if (near(r.date, AHEAD.round)) {
       for (const [unit, n] of Object.entries(checkStats(checkRows(state, r.id))))
         if (n.chua) push(`check/${r.id}/${unit}/${r.date}`, 'check', `Khoa còn ${n.chua}/${n.total} tiêu chí chưa tự đánh giá trong kỳ "${r.name}"`, { unit }, r.date, `/unit-check?tab=fill&u=${unit}`)
-      for (const [unit, codes] of Object.entries(unsent)) push(`round/${r.id}/${unit}/${r.date}`, 'dossier', `Còn ${codes.length} hồ sơ chưa gửi trong kỳ "${r.name}": ${codes.slice(0, 6).join(', ')}${codes.length > 6 ? '…' : ''}`, { unit, unsent: true }, r.date, '/review')
+      for (const [unit, codes] of Object.entries(unsent)) push(`round/${r.id}/${unit}/${r.date}`, 'dossier', `Còn ${codes.length} hồ sơ chưa gửi trong kỳ "${r.name}": ${codes.slice(0, 6).join(', ')}${codes.length > 6 ? '…' : ''}`, { unit, unsent: true, round: r.id, codes }, r.date, '/review')
     }
   }
   return out.sort((a, b) => (a.due || '9').localeCompare(b.due || '9'))
 }
 
+// Nhắc việc thuộc về đơn vị: ghi thẳng ở unit, hoặc có người nhận (people: những người đang đến lượt ở bước của quy trình) trong đơn vị
+export const isUnitReminder = (state, r, unit) => r.unit === unit || !!r.people?.some((id) => state.people.find((p) => p.id === id)?.unitId === unit)
 // Người nhận, trưởng đơn vị nhận, hoặc Phòng QLCL / Ban Chỉ đạo
-export const canHandleReminder = (u, r) => canManageAll(u) || r.person === u.id || (u.role === 'manager' && r.unit === u.unitId)
+export const canHandleReminder = (u, r) => canManageAll(u) || r.person === u.id || !!r.people?.includes(u.id) || (u.role === 'manager' && r.unit === u.unitId)

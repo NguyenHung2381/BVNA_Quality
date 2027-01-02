@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus, Pencil, Trash2 } from 'lucide-react'
 import { useStore, useMe, canManageAll, canManageScope, personName, saveBlock, unitName } from '../store'
-import { METRIC_SOURCES, metricIssues, metricOk, nextPeriod, prevMetric } from '../lib/metrics'
+import { METRIC_SOURCES, metricIssues, metricOk, nextPeriod, prevMetric, twinMetric } from '../lib/metrics'
 import { fmtDate } from '../lib/rules'
 import DataTable from './DataTable'
 import { ask, say, Field, Modal, Options, ModalFoot, Select, need } from './ui'
@@ -139,6 +139,7 @@ function MetricModal({ metric, onClose }) {
   const [m, setM] = useState(metric)
   const set = (k) => (e) => setM({ ...m, [k]: e.target.value })
   const issues = metricIssues(m, state.rounds.find((r) => r.id === m.roundId))
+  const twin = twinMetric(state.metrics, m)
   return (
     <Modal
       title={metric.id ? 'Sửa số liệu' : 'Thêm số liệu'}
@@ -163,7 +164,7 @@ function MetricModal({ metric, onClose }) {
         <Field label="Tên chỉ số *" full>
           <input value={m.name} onChange={set('name')} placeholder="VD: Tỷ lệ tuân thủ vệ sinh tay" autoFocus />
         </Field>
-        <Field label="Giá trị">
+        <Field label="Giá trị" hint="1.500 là một nghìn năm trăm; phần lẻ dùng dấu phẩy: 82,5.">
           <input value={m.value} onChange={set('value')} inputMode="decimal" placeholder="VD: 82,5" />
         </Field>
         <Field label="Đơn vị tính">
@@ -204,6 +205,11 @@ function MetricModal({ metric, onClose }) {
           <textarea rows={2} value={m.note} onChange={set('note')} />
         </Field>
       </div>
+      {twin && (
+        <div className="small tone-text-critical" role="alert">
+          Chỉ số này đã có số liệu kỳ {m.period.split('-').reverse().join('/')}: {twin.value} {twin.measure}. Nên sửa bản đã có; lưu thêm thì Lộ trình chỉ tính bản nhập sau.
+        </div>
+      )}
       {issues.length > 0 && <div className="muted small">Lưu được nhưng sẽ vào danh sách cần rà soát: {issues.join(', ').toLowerCase()}.</div>}
     </Modal>
   )

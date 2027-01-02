@@ -83,6 +83,7 @@ export async function changePassword(req, res) {
   const { rows } = await pool.query('select username, password_hash from accounts where person_id = $1', [req.user.id])
   if (!(await verify(String(req.body?.current ?? '').slice(0, 200), rows[0]?.password_hash || DUMMY))) throw new HttpError(403, 'Mật khẩu hiện tại không đúng')
   const password = validPassword(req.body?.password)
+  if (password === req.body.current) throw new HttpError(400, 'Mật khẩu mới phải khác mật khẩu hiện tại')
   if (normUsername(password) === rows[0].username) throw new HttpError(400, 'Mật khẩu mới không được trùng tên đăng nhập')
   await pool.query('update accounts set password_hash = $1, must_change = false where person_id = $2', [await hashPassword(password), req.user.id])
   await pool.query('delete from sessions where person_id = $1 and token_hash <> $2', [req.user.id, tokenHash(readToken(req))])

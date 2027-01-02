@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Modal, DateInput, Field, PeoplePicker, Options, ModalFoot, Select, need } from './ui'
+import { Modal, DateInput, Field, PeoplePicker, Options, ModalFoot, Select, need, pastDue } from './ui'
 import { useStore, useMe, canSetLead, canManageScope, unitName, personName } from '../store'
 import { STD_BY_CODE } from '../data/catalog'
 import { leaderOf, leadersOf, networkOf, parseKey, resolveResp, scopeLabel, ACK } from '../lib/resp'
@@ -137,13 +137,13 @@ export default function RespModal({ respKey, onClose }) {
         <Field label="Minh chứng cần có" full>
           <textarea rows={2} value={f.proof} onChange={(e) => set('proof', e.target.value)} placeholder={parent?.req.proof || 'VD: quy trình đã ban hành, biên bản giám sát'} disabled={!editLead} />
         </Field>
-        <Field label="Hạn hoàn thành" hint="Để trống thì theo cấp trên, rồi theo mốc ở Lộ trình.">
+        <Field label="Hạn hoàn thành" hint={pastDue(f) || 'Để trống thì theo cấp trên, rồi theo mốc ở Lộ trình.'}>
           <DateInput value={f.due} onChange={(e) => set('due', e.target.value)} disabled={!editLead} />
         </Field>
       </div>
       <div className="muted small resp-foot">
         Trạng thái nhận hiện tại: <span className={`badge ${ACK[cur.ackStatus].cls}`}>{ACK[cur.ackStatus].label}</span>
-        {leadChanged && ' · Đổi khoa chủ trì thì phải gửi lại cho khoa mới và xóa đầu mối cũ.'}
+        {leadChanged && ' · Đổi khoa chủ trì thì phải gửi lại cho khoa mới và xóa đầu mối cũ, kể cả ở mức, tiêu chí bên trong chưa tách riêng.'}
       </div>
     </Modal>
   )

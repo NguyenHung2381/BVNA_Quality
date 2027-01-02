@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { KeyRound, KeySquare, Plus, Pencil, Trash2, UserCog } from 'lucide-react'
-import { useStore, useMe, ROLES, PERMS, canManageOrg, canManagePerson, personName, saveBlock } from '../store'
-import { fold } from '../data/catalog'
-import { networkOf } from '../lib/resp'
+import { useStore, useMe, ROLES, PERMS, canManageOrg, canManagePerson, personName, saveBlock, unitName } from '../store'
+import { STANDARDS, fold } from '../data/catalog'
+import { leaderOf, networkOf, parseKey } from '../lib/resp'
 import { call } from '../lib/sync'
-import { usernameFor } from '../lib/username'
+import { contactBlock, usernameFor } from '../lib/username'
 import { AccountModal, HeadAccountsModal, RoleFields } from '../components/Account'
 import DataTable from '../components/DataTable'
 import { ask, say, Modal, Field, Avatar, SearchBox, Options, ModalFoot, PageHead, Select, need } from '../components/ui'
@@ -52,17 +52,42 @@ export default function People() {
       })
   }, [state, q, admin, me.unitId])
 
+  // Phần việc người này đang giữ, xóa người thì các phần đó trống
+  const holding = (p) => {
+    const list = (codes) => {
+      const all = [...new Set(codes)]
+      return all.length > 5 ? `${all.slice(0, 5).join(', ')} và ${all.length - 5} tiêu chuẩn khác` : all.join(', ')
+    }
+    const live = new Set(state.rounds.filter((r) => r.status !== 'closed').map((r) => r.id))
+    const focal = Object.entries(state.resp).filter(([, r]) => r.focal === p.id).map(([k]) => parseKey(k).code)
+    const review = Object.entries(state.dossiers).filter(([k, d]) => d.reviewerId === p.id && d.status !== 'approved' && live.has(k.split('/')[0])).map(([k]) => k.split('/')[1])
+    const support = state.support.filter((s) => s.assigneeId === p.id && s.status === 'accepted').map((s) => s.code)
+    const leader = STANDARDS.map((s) => s.code).filter((code) => leaderOf(state, code) === p.id)
+    const net = state.units.find((u) => u.id === p.unitId)?.network || []
+    return [
+      focal.length && `đầu mối tiêu chuẩn ${list(focal)}`,
+      review.length && `thẩm định hồ sơ ${list(review)}`,
+      support.length && `thực hiện yêu cầu hỗ trợ ${list(support)}`,
+      leader.length && `lãnh đạo chỉ đạo tiêu chuẩn ${list(leader)}`,
+      net.includes(p.id) && `${net[0] === p.id ? 'đầu mối trực tiếp của' : 'thành viên'} Mạng lưới QLCL ${unitName(state, p.unitId)}`,
+      p.role === 'manager' && !state.people.some((x) => x.id !== p.id && x.role === 'manager' && x.unitId === p.unitId) && `trưởng đơn vị duy nhất của ${unitName(state, p.unitId)}`,
+    ].filter(Boolean)
+  }
   const remove = async (p) => {
     if (state.tasks.some((t) => t.assigneeId === p.id && t.status !== 'done')) return say('Người này còn công việc đang mở. Hãy chuyển giao trước khi xóa.')
     if (state.tasks.some((t) => t.trackerId === p.id && t.status !== 'done')) return say('Người này đang theo dõi tiến độ nhiệm vụ. Hãy cử người khác theo dõi trước khi xóa.')
-    if (await ask('Xóa nhân sự', `Xóa ${p.name}?`, { danger: true })) api.deletePerson(p.id)
+    const flows = state.rounds.filter((r) => r.status !== 'closed' && r.flow?.actors.some((a) => a.who === 'people' && a.people.includes(p.id))).map((r) => `"${r.name}"`)
+    const held = holding(p)
+    if (await ask('Xóa nhân sự', `Xóa ${p.name}?${held.length ? ` Người này đang giữ: ${held.join('; ')}. Xóa rồi các phần này không còn ai phụ trách, nên giao người khác trước.` : ''}${flows.length ? ` Người này đang có phần trong quy trình xét duyệt của kỳ ${flows.join(', ')}, hãy chọn người khác ở trang Quy trình.` : ''}`, { danger: true })) api.deletePerson(p.id)
   }
 
+  // giống RULES.people ở server/policy.js: trưởng đơn vị sửa thông tin của mình, tổ trưởng và thành viên trong đơn vị
+  const canEdit = (p) => canManagePerson(me, p) || (me.role === 'manager' && me.unitId === p.unitId && (p.id === me.id || ['teamlead', 'member'].includes(p.role)))
   const placeholders = state.people.filter((p) => p.placeholder).length
 
   return (
     <div className="page">
-      <PageHead title="Tài khoản" sub="Người tham gia triển khai theo từng đơn vị và tài khoản đăng nhập. Vai trò quyết định quyền giao việc và chấm điểm.">
+      <PageHead title="Tài khoản" sub="Nhân sự theo đơn vị và tài khoản đăng nhập.">
         {(admin || me.role === 'manager') && (
           <div className="head-actions">
             {noAccount > 0 && (
@@ -83,17 +108,19 @@ export default function People() {
         </div>
       )}
 
-      <div className="role-grid roles">
-        {Object.entries(ROLES).map(([k, r]) => (
-          <div key={k} className="card tight pad">
-            <b>{r.label}</b>
-            <div className="muted small">{r.desc}</div>
-          </div>
-        ))}
-      </div>
-
       <div className="filters card">
         <SearchBox value={q} onChange={setQ} placeholder="Tìm đơn vị, họ tên, mã nhân viên…" />
+        <details className="roles">
+          <summary>Mỗi vai trò làm được gì?</summary>
+          <dl className="kv">
+            {Object.entries(ROLES).map(([k, r]) => (
+              <Fragment key={k}>
+                <dt>{r.label}</dt>
+                <dd>{r.desc}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </details>
       </div>
 
       <DataTable
@@ -143,7 +170,7 @@ export default function People() {
             label: 'Thao tác',
             className: 'nowrap num',
             cell: ({ p }) =>
-              (canManagePerson(me, p) || (me.role === 'manager' && me.unitId === p.unitId)) && (
+              canEdit(p) && (
                 <>
                   {canManagePerson(me, p) && p.id !== me.id && usernames?.[p.id] && (
                     <button className="icon-btn subtle" onClick={() => setAccount(p)} title="Đặt lại tài khoản" aria-label={`Tài khoản của ${p.name}`}>
@@ -181,7 +208,7 @@ export function PersonModal({ p: init, onClose }) {
       footer={
         <ModalFoot
           onClose={onClose}
-          why={need(!p.name.trim() && 'họ và tên')}
+          why={need(!p.name.trim() && 'họ và tên') || contactBlock({ phone: p.phone !== init.phone && p.phone, email: p.email !== init.email && p.email })}
           onClick={() => {
             const block = saveBlock('people', p, init)
             if (block) return say(block)

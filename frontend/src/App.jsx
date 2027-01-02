@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  LayoutDashboard, Users, BarChart3, Settings, Bell, Search, ChevronLeft, Menu, MoreVertical, X, Info, UserRound, Activity, ListFilter, Building2, Waypoints,
+  LayoutDashboard, Users, BarChart3, Settings, Bell, Search, ChevronLeft, Menu, MoreVertical, X, Info, UserRound, Activity,
 } from 'lucide-react'
 import { useStore, useMe, ROLES, canManageAll, unitName } from './store'
-import { ask, say, useHashRoute, go, Avatar, Empty } from './components/ui'
+import { ask, say, useDropdown, useHashRoute, go, Avatar, Empty, ErrorBoundary } from './components/ui'
 import { PasswordModal } from './components/Account'
 import { clearError, getSnapshot, logout, subscribe } from './lib/sync'
 import { fmtDate } from './lib/rules'
 import { alertsFor } from './lib/work'
-import { canOpen, homeOf } from './lib/view'
+import { canOpen as mayOpen, homeOf } from './lib/view'
 import Dashboard from './pages/Dashboard'
 import Standards from './pages/Standards'
 import StandardDetail from './pages/StandardDetail'
@@ -31,35 +31,44 @@ import MyWork from './pages/MyWork'
 import ProgressPage from './pages/Progress'
 import UnitChecks from './pages/UnitChecks'
 import Criteria from './pages/Criteria'
+import FlowPage from './pages/Flow'
 
 // Mỗi mục menu là một bước của quy trình, gồm các trang [đường dẫn, tên]; mục có nhiều trang thì hiện thành thẻ ở đầu trang.
-// Trang nào không có quyền mở thì ẩn, mục hết trang thì ẩn theo. Mục không có biểu tượng là bước đánh số: tên bắt đầu bằng "1. ".
+// Trang nào không có quyền mở thì ẩn, mục hết trang thì ẩn theo. Mục không có biểu tượng là bước, đánh số từ 1 theo các mục người này thấy.
 const NAV = [
   ['', [
     ['Việc của tôi', UserRound, [['/me', 'Việc của tôi']]],
     ['Tổng quan', LayoutDashboard, [['/', 'Tổng quan']]],
   ]],
   ['Quy trình', [
-    ['1. Phân công', null, [['/assign', 'Phân công đơn vị'], ['/scope', 'Phạm vi áp dụng'], ['/rounds', 'Kỳ đánh giá']]],
-    ['2. Thực hiện', null, [['/unit', 'Không gian khoa'], ['/tasks', 'Công việc']]],
-    ['3. Tự đánh giá', null, [['/standards', 'Tiêu chuẩn, tiêu chí'], ['/unit-check', 'Khoa tự đánh giá'], ['/documents', 'Văn bản & minh chứng'], ['/metrics', 'Chỉ số & số liệu']]],
-    ['4. Thẩm định, phê duyệt', null, [['/review', 'Thẩm định, phê duyệt']]],
-    ['5. Khắc phục', null, [['/risks', 'Nguy cơ'], ['/capa', 'Khắc phục & cải tiến']]],
+    ['Tạo đợt, quy trình', null, [['/rounds', 'Kỳ đánh giá'], ['/flow', 'Quy trình xét duyệt']]],
+    ['Phân công', null, [['/assign', 'Phân công đơn vị'], ['/scope', 'Phạm vi áp dụng'], ['/criteria', 'Bộ tiêu chí']]],
+    ['Thực hiện', null, [['/unit', 'Không gian khoa'], ['/tasks', 'Công việc']]],
+    ['Tự đánh giá', null, [['/standards', 'Tiêu chuẩn, tiêu chí'], ['/unit-check', 'Khoa tự đánh giá'], ['/documents', 'Văn bản & minh chứng'], ['/metrics', 'Chỉ số & số liệu']]],
+    ['Thẩm định, phê duyệt', null, [['/review', 'Thẩm định, phê duyệt']]],
+    ['Khắc phục', null, [['/risks', 'Nguy cơ'], ['/capa', 'Khắc phục & cải tiến']]],
   ]],
   ['Theo dõi', [
     ['Tiến độ', Activity, [['/progress', 'Tiến độ & cảnh báo'], ['/reminders', 'Nhắc việc'], ['/roadmap', 'Lộ trình triển khai']]],
     ['Báo cáo', BarChart3, [['/reports', 'Báo cáo']]],
   ]],
   ['Quản trị', [
-    ['Bộ tiêu chí', ListFilter, [['/criteria', 'Bộ tiêu chí']]],
-    ['Đơn vị khoa phòng', Building2, [['/units', 'Đơn vị khoa phòng']]],
-    ['Tài khoản', Users, [['/people', 'Tài khoản']]],
-    ['Mạng lưới quản lý chất lượng', Waypoints, [['/network', 'Mạng lưới quản lý chất lượng']]],
+    ['Tài khoản & đơn vị', Users, [['/people', 'Tài khoản'], ['/units', 'Đơn vị khoa phòng'], ['/network', 'Mạng lưới quản lý chất lượng']]],
     ['Hệ thống', Settings, [['/system', 'Hệ thống'], ['/history', 'Lịch sử nghiệp vụ']]],
   ]],
 ]
 // nhật ký cũ còn liên kết tới các thẻ trước đây
 const MOVED = { '/risks?capa': '/capa', '/review?scope': '/scope', '/documents?metrics': '/metrics' }
+// Chuông và menu tính từ dữ liệu: dữ liệu hỏng thì bỏ qua phần đó, để vẫn mở được trang khác
+const safely = (fn, otherwise) => {
+  try {
+    return fn()
+  } catch (e) {
+    console.error(e)
+    return otherwise
+  }
+}
+const canOpen = (...args) => safely(() => mayOpen(...args), true) // trang hỏng có ErrorBoundary lo
 const COLLAPSE_KEY = 'bvna-sidebar-collapsed'
 
 export default function App() {
@@ -69,7 +78,13 @@ export default function App() {
   const me = useMe()
   const [q, setQ] = useState('')
   const [bellOpen, setBellOpen] = useState(false)
+  const bell = useRef(null)
+  const bellPanel = useRef(null)
+  useDropdown(bellOpen, setBellOpen, bell, bellPanel)
   const [userOpen, setUserOpen] = useState(false)
+  const user = useRef(null)
+  const userPanel = useRef(null)
+  useDropdown(userOpen, setUserOpen, user, userPanel)
   const [password, setPassword] = useState(false)
   const [navOpen, setNavOpen] = useState(false) // ngăn kéo menu trên điện thoại
   // Chưa chọn lần nào thì máy tính bảng để dải biểu tượng, màn rộng mở đủ
@@ -79,7 +94,7 @@ export default function App() {
     setCollapsed(!collapsed)
   }
 
-  const notices = useMemo(() => alertsFor(state, me), [state, me])
+  const notices = useMemo(() => safely(() => alertsFor(state, me), []), [state, me])
 
   const at = '/' + (route.parts[0] || '')
   const path = at === '/' ? homeOf(me) : MOVED[`${at}?${route.query.get('tab')}`] || at
@@ -117,20 +132,21 @@ export default function App() {
         '/': <Dashboard />,
         '/standards': <Standards query={route.query} />,
         '/tasks': <Tasks query={route.query} />,
-        '/assign': <Assign query={route.query} />,
-        '/unit': <UnitSpace key={`${route.query.get('u') || ''}-${route.query.get('tab') || ''}`} query={route.query} />,
+        '/assign': <Assign key={route.query.toString()} query={route.query} />,
+        '/unit': <UnitSpace query={route.query} />,
         '/me': <MyWork key={route.query.toString()} query={route.query} />,
-        '/progress': <ProgressPage key={`${route.query.get('tab') || ''}-${route.query.get('stage') || ''}`} query={route.query} />,
-        '/review': <Review />,
+        '/progress': <ProgressPage key={route.query.toString()} query={route.query} />,
+        '/review': <Review key={route.query.toString()} query={route.query} />,
         '/scope': <ScopePage />,
         '/criteria': <Criteria key={state.activeRoundId} />,
         '/unit-check': <UnitChecks key={route.query.toString()} query={route.query} />,
-        '/risks': <Risks />,
+        '/risks': <Risks key={route.query.toString()} query={route.query} />,
         '/capa': <CapaPage />,
         '/reminders': <Reminders />,
         '/metrics': <div className="page"><Metrics /></div>,
         '/history': <HistoryPage />,
         '/rounds': <RoundsPage />,
+        '/flow': <FlowPage query={route.query} />,
         '/documents': <Documents key={route.query.toString()} query={route.query} />,
         '/roadmap': <Roadmap />,
         '/units': <Units />,
@@ -141,7 +157,6 @@ export default function App() {
       }[path] || <Empty title="Không tìm thấy trang"><a href="#/">Về trang chính</a></Empty>
 
   const [group = '', , tabs = []] = nav.flatMap(([, list]) => list).find(([, , tabs]) => tabs.some(([to]) => to === path)) || []
-  const [pageTo, pageLabel] = tabs.find(([to]) => to === path) || ['/', '']
   const round = state.rounds.find((r) => r.id === state.activeRoundId)
 
   return (
@@ -170,27 +185,27 @@ export default function App() {
           {nav.map(([name, list]) => (
             <div key={name}>
               {name && <div className="nav-section">{name}</div>}
-              {list.map(([label, I, [[to]]]) => (
-                <a key={to} href={`#${to}`} className={group === label ? 'active' : ''} aria-current={group === label ? 'page' : undefined} aria-label={label} title={collapsed ? label : undefined} onClick={() => { setNavOpen(false); setUserOpen(false) }}>
-                  {I ? <I size={16} /> : <span className="nav-step">{label[0]}</span>}
-                  <span>{I ? label : label.slice(3)}</span>
+              {list.map(([label, I, [[to]]], i) => (
+                <a key={to} href={`#${to}`} className={group === label ? 'active' : ''} aria-current={group === label ? 'page' : undefined} aria-label={I ? label : `${i + 1}. ${label}`} title={collapsed ? label : undefined} onClick={() => { setNavOpen(false); setUserOpen(false) }}>
+                  {I ? <I size={16} /> : <span className="nav-step">{i + 1}</span>}
+                  <span>{label}</span>
                   {to === '/me' && notices.some((n) => n.tone === 'critical' && /^\/(me|tasks)/.test(n.to)) && <span className="nav-dot" title="Có việc quá hạn hoặc bị trả lại" />}
                 </a>
               ))}
             </div>
           ))}
         </nav>
-        <div className="side-foot">
+        <div className="side-foot" ref={user}>
           <button className="user-btn" onClick={() => setUserOpen((v) => !v)} aria-expanded={userOpen} aria-label={`Tài khoản: ${me.name}`}>
             <Avatar name={me.name} size={32} />
             <span className="user-meta">
               <b>{me.name}</b>
-              <span>{ROLES[me.role].label}</span>
+              <span>{ROLES[me.role]?.label}</span>
             </span>
             <MoreVertical size={14} />
           </button>
           {userOpen && (
-            <div className="popover" onMouseLeave={() => setUserOpen(false)}>
+            <div className="popover" ref={userPanel}>
               <div className="pop-head">{unitName(state, me.unitId)}</div>
               <button
                 className="pop-item"
@@ -216,21 +231,7 @@ export default function App() {
           <button className="icon-btn nav-open" onClick={() => setNavOpen(true)} aria-label="Mở menu" aria-expanded={navOpen} aria-controls="sidebar">
             <Menu size={20} />
           </button>
-          <nav className="where" aria-label="Vị trí trang">
-            {group !== pageLabel && (
-              <>
-                {group} <i aria-hidden="true">/</i>
-              </>
-            )}
-            {route.parts[1] ? (
-              <>
-                <a href={`#${pageTo}`}>{pageLabel}</a> <i aria-hidden="true">/</i> <b>{route.parts[1]}</b>
-              </>
-            ) : (
-              <b>{pageLabel}</b>
-            )}
-          </nav>
-          {canOpen(state, me, '/standards') && <form
+          {canOpen(state, me, '/standards') && !(path === '/standards' && !route.parts[1]) && <form
             className="search"
             onSubmit={(e) => {
               e.preventDefault()
@@ -240,14 +241,16 @@ export default function App() {
             <Search size={16} />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm tiêu chí, tiêu chuẩn (gõ không dấu được)… Enter" />
           </form>}
-          <RoundPicker />
-          <div className="pop-wrap">
-            <button className="icon-btn bell" onClick={() => setBellOpen((v) => !v)} aria-label="Thông báo">
+          <ErrorBoundary fallback="">
+            <RoundPicker />
+          </ErrorBoundary>
+          <div className="pop-wrap" ref={bell}>
+            <button className="icon-btn bell" aria-expanded={bellOpen} onClick={() => setBellOpen((v) => !v)} aria-label="Thông báo">
               <Bell size={19} />
               {notices.length > 0 && <span className="bell-n">{notices.length}</span>}
             </button>
             {bellOpen && (
-              <div className="popover" onMouseLeave={() => setBellOpen(false)}>
+              <div className="popover" ref={bellPanel}>
                 <div className="pop-head">Thông báo của {me.name}</div>
                 {notices.length === 0 && <div className="pop-empty">Không có việc cần chú ý.</div>}
                 {notices.slice(0, 12).map((n, i) => (
@@ -273,7 +276,7 @@ export default function App() {
             {canManageAll(me) && (
               <button
                 className="btn sm"
-                onClick={async () => (await ask('Xóa toàn bộ dữ liệu', 'Xóa TOÀN BỘ dữ liệu của mọi người dùng, kể cả nhân sự đã thêm và tài khoản của họ, để bắt đầu với dữ liệu trống?', { danger: true })) && api.reset().catch((e) => say(e.message))}
+                onClick={async () => (await ask('Xóa toàn bộ dữ liệu', 'Xóa TOÀN BỘ dữ liệu của mọi người dùng, kể cả tệp minh chứng, nhân sự đã thêm và tài khoản của họ, để bắt đầu với dữ liệu trống?', { danger: true })) && api.reset().catch((e) => say(e.message))}
               >
                 Xóa và bắt đầu dữ liệu thật
               </button>
@@ -282,20 +285,20 @@ export default function App() {
         )}
         {!round && (
           <div className="banner warn">
-            <Info size={16} /> Chưa có kỳ đánh giá nào nên chưa chấm được. Phòng QLCL hoặc Ban Giám đốc lập và mở kỳ ở 1. Phân công, Kỳ đánh giá.
+            <Info size={16} /> Chưa có kỳ đánh giá nào nên chưa chấm được. Phòng QLCL hoặc Ban Giám đốc lập và mở kỳ ở mục Tạo đợt, quy trình.
           </div>
         )}
         {round?.kind === 'assign' && round.status === 'open' && (
           <div className="banner">
             <Info size={16} />
             <span className="grow">
-              Đợt "{round.name}", hạn {fmtDate(round.date)}: Phòng QLCL xác định phạm vi áp dụng, đơn vị chủ trì, hỗ trợ, lãnh đạo, thời hạn; trưởng đơn vị xác nhận và chỉ định đầu mối. Đợt này không chấm điểm.{canOpen(state, me, '/assign') && <> <a href="#/assign?gap=todo">Xem tiêu chuẩn chưa đủ</a></>}
+              Đợt "{round.name}" (hạn {fmtDate(round.date)}) chỉ phân công, chưa chấm điểm.{canOpen(state, me, '/assign') && <> <a href="#/assign?gap=todo">Xem tiêu chuẩn chưa đủ</a></>}
             </span>
           </div>
         )}
         {round?.status === 'draft' && (
           <div className="banner warn">
-            <Info size={16} /> Kỳ "{round.name}" còn là dự thảo. Phòng QLCL hoặc Ban Giám đốc mở kỳ ở 1. Phân công, Kỳ đánh giá thì mới {round.kind === 'assign' ? 'bắt đầu' : 'chấm được'}.
+            <Info size={16} /> Kỳ "{round.name}" còn là dự thảo. Phòng QLCL hoặc Ban Giám đốc mở kỳ ở mục Tạo đợt, quy trình thì mới {round.kind === 'assign' ? 'bắt đầu' : 'chấm được'}.
           </div>
         )}
         {round?.status === 'closed' && (
@@ -323,7 +326,7 @@ export default function App() {
               ))}
             </nav>
           )}
-          {page}
+          <ErrorBoundary key={route.path}>{page}</ErrorBoundary>
         </main>
       </div>
 

@@ -22,9 +22,9 @@ const QUICK = [
 const GROUPS = { due: 'Theo hạn', std: 'Theo tiêu chuẩn', kind: 'Theo loại việc', person: 'Theo người làm' }
 const LIMIT = 10
 const EMPTY = {
-  todo: ['Không còn việc phải làm', 'Nhiệm vụ được giao, mục tiêu bạn làm đầu mối phần hỗ trợ được cử và hồ sơ cần gửi sẽ hiện ở đây.'],
+  todo: ['Không còn việc phải làm', 'Nhiệm vụ được giao, mục tiêu bạn làm đầu mối, phần hỗ trợ được cử và hồ sơ cần gửi sẽ hiện ở đây.'],
   approve: ['Không có việc chờ bạn duyệt'],
-  track: ['Chưa theo dõi việc nào', 'Việc bạn đã phân công, đã giao hoặc được cử theo dõi tiến độ sẽ hiện ở đây.'],
+  track: ['Chưa theo dõi việc nào', 'Việc bạn đã phân công, đã giao hoặc được cử theo dõi tiến độ, phối hợp sẽ hiện ở đây.'],
   sent: ['Không có việc đã nộp chờ duyệt'],
   done: ['Chưa có việc hoàn thành'],
 }
@@ -116,8 +116,9 @@ function MyWorkList({ query, me }) {
               QUICK.filter(([k]) => k !== 'flag' || v.tab === 'todo').map(([k, l, I]) => {
                 const n = base.filter((it) => it[k]).length
                 const on = v.quick === k
+                if (!n && !on) return null
                 return (
-                  <button key={k} type="button" className={`chip mw-${k} ${n ? 'has' : ''} ${on ? 'on' : ''}`} aria-pressed={on} disabled={!n && !on} onClick={() => set({ quick: on ? '' : k })}>
+                  <button key={k} type="button" className={`chip mw-${k} ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => set({ quick: on ? '' : k })}>
                     <I size={13} /> {l} <b>{n}</b>
                   </button>
                 )
@@ -199,9 +200,10 @@ function Row({ it, me, open, onToggle, onTask, onModal, onAssign }) {
             className="mw-title"
             title={it.title}
             onClick={(e) => {
-              if (!t && !c) return
+              const open = t || it.opens
+              if (!open && !c) return
               e.preventDefault()
-              if (t) onTask(t)
+              if (open) onTask(open)
               else onModal({ mode: 'submit', c })
             }}
           >
@@ -215,7 +217,7 @@ function Row({ it, me, open, onToggle, onTask, onModal, onAssign }) {
                 {nos?.length > 0 && ` tiêu chí ${nos.join(', ')}`}
               </span>
             )}
-            {c && <span className={`lv-pill lv${c.level}`}>M{c.level}</span>}
+            {c && <span className={`lv-pill lv${c.level}`}>Mức {c.level}</span>}
             {other && <span>{collab ? `Phối hợp với ${personName(state, it.person)}` : personName(state, it.person)}</span>}
             {kind === 'task' && !other && t.createdBy !== me.id && <span>{personName(state, t.createdBy)} giao</span>}
             {q && <span>{unitName(state, q.fromUnit)} nhờ hỗ trợ</span>}
@@ -242,6 +244,11 @@ function Row({ it, me, open, onToggle, onTask, onModal, onAssign }) {
           {c && <ReqNote req={c.req} />}
           {c?.status === 'returned' && c.w.note && <div className="mw-note">Cần bổ sung: {c.w.note}</div>}
           {c?.w.blocker && <div className="mw-note">Vướng mắc: {c.w.blocker.text}</div>}
+          {q?.status === 'rejected' && (
+            <div className="mw-note">
+              {unitName(state, q.toUnit)} từ chối: {q.reason}
+            </div>
+          )}
           {kind === 'task' && t.returned && <div className="mw-note">Cần làm thêm: {t.returned.text}</div>}
           {kind === 'task' && t.remind && it.flag && (
             <div className="mw-note">
@@ -268,7 +275,7 @@ function Row({ it, me, open, onToggle, onTask, onModal, onAssign }) {
           {c && <WorkActions c={c} onModal={onModal} onAssign={() => onAssign(c)} compact />}
           {q && <SupportActions q={q} />}
           {it.to && (
-            <a className={`btn sm ${it.tab === 'todo' || it.tab === 'approve' ? 'primary' : ''}`} href={stdHref}>
+            <a className={`btn sm ${it.tab === 'todo' || it.tab === 'approve' ? 'primary' : ''}`} href={stdHref} onClick={(e) => it.opens && (e.preventDefault(), onTask(it.opens))}>
               {it.act}
             </a>
           )}

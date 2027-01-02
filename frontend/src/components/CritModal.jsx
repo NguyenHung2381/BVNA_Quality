@@ -5,12 +5,12 @@ import { AlertOctagon, Check, HandHelping, Pencil, Send, Undo2 } from 'lucide-re
 import { useStore, useMe, canApproveCrit, canApproveWork, canRequestSupport, DIRECT_NOTE, canWorkCrit, isLocked, isUnitHead, personName, unitName } from '../store'
 import { STD_BY_CODE, critKey } from '../data/catalog'
 import { same } from '../lib/records'
-import { getSnapshot } from '../lib/sync'
+import { getSnapshot, refresh } from '../lib/sync'
 import { resolveResp } from '../lib/resp'
 import { gradesWork, workDone, workDue, workStatus } from '../lib/work'
-import { critOf, fmtDate, isScoring, todayISO } from '../lib/rules'
+import { critOf, dropText, fmtDate, isScoring, todayISO } from '../lib/rules'
 import { cleanReport, hasReport, normReport, proofsOf, reportBlock } from '../lib/report'
-import { ask, say, DiscardModal, Modal, StatusBadge, go, Why } from './ui'
+import { ask, say, DiscardModal, Modal, StatusBadge, go, useWarnLeave, Why } from './ui'
 import { DueText, SupportRow, WorkLog, submitLabel, WorkModal, WorkSteps } from './Work'
 import { ReqNote } from './AckControl'
 import { DocModal, newDoc } from '../pages/Documents'
@@ -68,7 +68,9 @@ function useCritReport(code, no) {
     const { result, ...report } = value
     if (now.roundOpen) {
       const docIds = report.proofs.map((p) => p.docId).filter(Boolean)
+      const drop = dropText(now.a, { ...now.a, docIds }, getSnapshot().state.documents)
       if (result !== (now.a.evidence || '') || docIds.join() !== (now.a.docIds || []).join()) api.setAssessment(code, no, { evidence: result, docIds }, `Cập nhật bằng chứng ${lbl}`)
+      if (drop) say(drop)
     }
     const start = !submit && now.status === 'ready'
     api.setWork(critKey(code, no), { evidence: result, report, ...(submit ? { status: 'review', note: null } : start ? { status: 'doing' } : {}) }, submit ? `Nộp kết quả, minh chứng chờ duyệt ${lbl}` : `Lưu kết quả, minh chứng ${lbl}`)
@@ -113,6 +115,7 @@ export function CritReport({ code, no, method, methodLabel, children }) {
   const pending = useRef(null) // hàm lưu khi còn nội dung chưa lưu
   const [blurs, setBlurs] = useState(0)
   const [editing, setEditing] = useState(false)
+  useWarnLeave(() => dirty)
   useEffect(() => {
     pending.current = dirty && !busy ? save : null
   })
@@ -202,8 +205,8 @@ export default function CritModal({ code, no, onClose }) {
     onClose()
   }
   const close = () => (dirty ? setLeaving(true) : discard())
-  const save = (submit) => {
-    if (!f.save(submit)) return
+  const save = async (submit) => {
+    if (!(await refresh()) || !f.save(submit)) return
     onClose()
     if (submit && isUnitHead(me, c) && grade) go(`/standards/${code}?c=${no}`) // trưởng khoa tự làm: nộp xong chấm luôn
   }
@@ -214,6 +217,7 @@ export default function CritModal({ code, no, onClose }) {
       wide
       title={`Mục tiêu ${lbl}`}
       onClose={close}
+      dirty={dirty}
       footer={
         <>
           {edit && !w.blocker && (
@@ -267,7 +271,7 @@ export default function CritModal({ code, no, onClose }) {
           <DueText due={due} fromPlan={fromPlan} done={workDone(status)} />
         </div>
       </div>
-      <WorkSteps code={code} status={status} overdue={overdue} />
+      <WorkSteps code={code} no={no} status={status} overdue={overdue} />
       <ReqNote req={r.req} />
       {w.direct && <div className="muted small">{DIRECT_NOTE}, không qua bước khoa duyệt.</div>}
       {status === 'returned' && w.note && (

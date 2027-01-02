@@ -1,11 +1,12 @@
 // Giai đoạn 2–3: tiến độ thực hiện mục tiêu, yêu cầu hỗ trợ, phễu minh bạch, nhắc hạn và báo vượt cấp
 // Tiến độ (state.work['code#no']) sống xuyên các kỳ, tách khỏi kết quả chấm Đạt / Không đạt của từng kỳ.
 import { META, STANDARDS, critKey, phaseDue, phaseOf } from '../data/catalog.js'
-import { dossierOf, hasParts, lastIssues, targetOf, undecided } from './dossier.js'
+import { coopBasis } from './coop.js'
+import { dossierOf, hasParts, lastIssues, reviewerOf, targetOf, undecided, waitingOn } from './dossier.js'
 import { assignmentOf, canAssessCrit, canConfirmEffect, canReview, canSetLead } from './perm.js'
 import { ackDue, allCriteriaResp, leadScopes, leaderOf, needsAck, respOf, scopeLabel } from './resp.js'
-import { blank, critOf, dayOf, todayISO, daysLeft, hasBasis, isOverdue, isScoring, fmtDate, shiftDay } from './rules.js'
-import { remindersOf } from './remind.js'
+import { blank, critOf, dayOf, todayISO, daysLeft, hasBasis, isHighRisk, isOverdue, isScoring, fmtDate, riskOf, shiftDay } from './rules.js'
+import { remindersOf, taskReminds } from './remind.js'
 import { childrenOf, waitingDelegation } from './taskflow.js'
 import { canFillCheck, checkRows, checkStats } from './unitCheck.js'
 import { canOpen } from './view.js'
@@ -22,11 +23,12 @@ export const WORK = {
   review: { label: 'Chờ khoa duyệt', cls: 's-review', step: 4 },
   approved: { label: 'Khoa đã duyệt', cls: 's-done', step: 5 },
   sent: { label: 'Chờ thẩm định', cls: 's-review', step: 6 },
+  inflow: { label: 'Đang xét duyệt', cls: 's-review', step: 6 }, // ở bước giữa của quy trình tự thiết kế
   passed: { label: 'Chờ phê duyệt', cls: 's-review', step: 7 },
   final: { label: 'Đã phê duyệt', cls: 's-done', step: 8 },
 }
 // Trạng thái người dùng chọn được để lọc
-export const WORK_FILTER = ['nofocal', 'unacked', 'ready', 'doing', 'returned', 'review', 'approved', 'sent', 'passed', 'final']
+export const WORK_FILTER = ['nofocal', 'unacked', 'ready', 'doing', 'returned', 'review', 'approved', 'sent', 'inflow', 'passed', 'final']
 const BY_DOSSIER = { submitted: 'sent', reviewing: 'sent', pending: 'passed', approved: 'final' }
 
 export const SUPPORT = {
@@ -50,18 +52,34 @@ export function workDue(state, code, no, r = respOf(state, code, no)) {
   return { due: stdDue(state, a, critOf(state.overrides, code, no).level), fromPlan: true }
 }
 
-// Hạn của việc khắc phục: hạn đề xuất khi chấm, rồi hạn của tiêu chí; đã qua cả hai thì lấy 30 ngày kể từ hôm nay
+// Hạn của việc khắc phục: hạn đề xuất khi chấm, rồi hạn của tiêu chí; đã qua cả hai thì lấy 30 ngày kể từ hôm nay.
+// Nguy cơ Cao, Rất cao mà không có hạn đề xuất thì không để quá 30 ngày, dù hạn của tiêu chí còn xa. Rất cao thì hạn đề xuất cũng không được quá.
 export const FIX_DAYS = 30
+// Hạn xa nhất được đặt hôm nay cho việc khắc phục t, null nếu không giới hạn
+export function fixLimit(state, t) {
+  const risk = (no) => state.assessments[state.activeRoundId]?.[critKey(t.standardCode, no)]
+  return t.capa && t.criteria?.some((no) => riskOf(risk(no)?.freq, risk(no)?.impact) === 'ratcao') ? shiftDay(todayISO(), FIX_DAYS) : null
+}
+export const fixLimitBlock = (state, t) => {
+  const last = fixLimit(state, t)
+  return last && t.due > last ? `Nguy cơ Rất cao nên hạn khắc phục không quá ${FIX_DAYS} ngày, tức ${fmtDate(last)}` : null
+}
 export function fixDue(state, code, no) {
   const today = todayISO()
   const x = state.assessments[state.activeRoundId]?.[critKey(code, no)]
-  return [x?.due, workDue(state, code, no).due].find((d) => d >= today) || shiftDay(today, FIX_DAYS)
+  const last = shiftDay(today, FIX_DAYS)
+  const risk = riskOf(x?.freq, x?.impact)
+  if (x?.due >= today) return risk === 'ratcao' && x.due > last ? last : x.due
+  const plan = workDue(state, code, no).due
+  return plan >= today && !(plan > last && isHighRisk(risk)) ? plan : last
 }
+// Người nhận việc khắc phục: phụ trách khoa đề xuất khi chấm, rồi đầu mối. Bỏ qua người đã xóa khỏi nhân sự; không còn ai thì undefined
+export const fixOwner = (state, code, no) => [state.assessments[state.activeRoundId]?.[critKey(code, no)]?.ownerId, respOf(state, code, no).focal].find((id) => state.people.some((p) => p.id === id))
 
 // Trạng thái thực hiện của 1 tiêu chí đã phân giải phân công (r từ resolveResp / allCriteriaResp)
 export function workStatus(state, code, no, r, openTaskCount = 0) {
   const d = dossierOf(state, code)
-  const sent = d?.status === 'partial' ? d.parts[no] && 'sent' : BY_DOSSIER[d?.status]
+  const sent = d?.step ? 'inflow' : d?.status === 'partial' ? d.parts[no] && 'sent' : BY_DOSSIER[d?.status]
   if (sent && critOf(state.overrides, code, no).level <= targetOf(state)) return sent
   const saved = state.work?.[critKey(code, no)]?.status
   const status = saved === 'verified' ? 'approved' : saved // dữ liệu cũ thẩm định từng tiêu chí
@@ -121,7 +139,7 @@ export function allWork(state) {
     const status = workStatus(state, c.code, c.no, c, open.length)
     const { due, fromPlan } = workDue(state, c.code, c.no, c)
     const { applicable } = assignmentOf(state, c.code)
-    const evidence = hasBasis(a, w)
+    const evidence = hasBasis(a, w) || coopBasis(state, c.code, c.no)
     const st = WORK[status].step
     return {
       ...c,
@@ -345,18 +363,19 @@ export function alertsFor(state, me, all = allWork(state)) {
   const isLeader = me.role === 'leader'
   const reviewer = !isLeader && canReview(me) // Phòng QLCL và người được cấp riêng quyền thẩm định
 
-  // việc của chính mình
-  for (const t of state.tasks.filter((t) => t.assigneeId === me.id && t.status !== 'done')) {
+  // việc của chính mình; đã nộp thì chờ người giao, không nhắc hạn nữa
+  for (const t of state.tasks.filter((t) => t.assigneeId === me.id && ['todo', 'doing'].includes(t.status))) {
     if (isOverdue(t)) push('critical', `Quá hạn: ${t.title}`, `Hạn ${fmtDate(t.due)}`, `/tasks?open=${t.id}`)
     else if (t.due && daysLeft(t.due) <= 7) push('warning', `Sắp đến hạn: ${t.title}`, `Còn ${daysLeft(t.due)} ngày`, `/tasks?open=${t.id}`)
   }
   for (const t of state.tasks.filter((t) => t.assigneeId === me.id && t.remind && t.status !== 'done'))
     push('warning', `Được nhắc tiến độ: ${t.title}`, t.remind.text || `${state.people.find((p) => p.id === t.remind.by)?.name || ''}, ${fmtDate(t.remind.at)}`, `/tasks?open=${t.id}`)
+  for (const t of state.tasks.filter((t) => t.assigneeId === me.id && t.returned && t.status !== 'done')) push('critical', `Bị trả lại: ${t.title}`, t.returned.text, `/tasks?open=${t.id}`)
   // việc mình được phân công theo dõi tiến độ
-  const tracked = state.tasks.filter((t) => t.parentId && t.trackerId === me.id && t.assigneeId !== me.id && t.status !== 'done')
+  const tracked = state.tasks.filter((t) => t.parentId && t.trackerId === me.id && t.assigneeId !== me.id && ['todo', 'doing'].includes(t.status))
   const trackedLate = tracked.filter(isOverdue)
   if (trackedLate.length) push('critical', `${trackedLate.length} việc bạn theo dõi đã quá hạn`, 'Nhắc người thực hiện', '/me?tab=track')
-  const trackedSoon = tracked.filter((t) => !isOverdue(t) && t.status !== 'review' && t.due && daysLeft(t.due) <= 7)
+  const trackedSoon = tracked.filter((t) => !isOverdue(t) && t.due && daysLeft(t.due) <= 7)
   if (trackedSoon.length) push('warning', `${trackedSoon.length} việc bạn theo dõi đến hạn trong 7 ngày`, '', '/me?tab=track')
   const mine = list.filter((c) => c.focal === me.id && !workDone(c.status))
   const back = mine.filter((c) => c.status === 'returned')
@@ -374,10 +393,12 @@ export function alertsFor(state, me, all = allWork(state)) {
   if (late.length) push('critical', `${late.length} mục tiêu bạn làm đầu mối đã quá hạn`, 'Báo trưởng khoa', '/me?f=overdue')
   const soon = mine.filter((c) => !c.overdue && c.due && daysLeft(c.due) <= 14)
   if (soon.length) push('warning', `${soon.length} mục tiêu đến hạn trong 14 ngày`, '', '/me')
-  for (const q of (state.support || []).filter((q) => q.assigneeId === me.id && q.status === 'accepted')) {
+  for (const q of (state.support || []).filter((q) => q.assigneeId === me.id && q.status === 'accepted' && !taskReminds(state, q))) {
     const d = daysLeft(q.due)
     if (d != null && d <= 7) push(d < 0 ? 'critical' : 'warning', `Hỗ trợ ${q.code}: ${q.content}`, d < 0 ? `Quá hạn ${-d} ngày` : `Còn ${d} ngày`, '/me')
   }
+  // trưởng khoa đã có dòng báo chung cho cả khoa
+  if (!isHead) for (const q of (state.support || []).filter((q) => q.createdBy === me.id && q.status === 'rejected' && !q.arbitrated)) push('warning', `Yêu cầu hỗ trợ ${q.code} bị từ chối: ${q.content}`, q.reason, `/standards/${q.code}${q.nos?.length ? `?c=${q.nos[0]}` : ''}`)
   const toReviewTasks = state.tasks.filter((t) => t.status === 'review' && (t.createdBy === me.id || (t.ownerId ? t.ownerId === me.id : isHead && t.unitId === me.unitId && t.assigneeId !== me.id)))
   for (const t of toReviewTasks) push('blue', `Chờ bạn nghiệm thu: ${t.title}`, '', `/tasks?open=${t.id}`)
 
@@ -409,15 +430,18 @@ export function alertsFor(state, me, all = allWork(state)) {
   if (isHead || isAdmin) count('partial', 'critical', 'hồ sơ có tiêu chí bị trả bổ sung', '/review', (x) => assignmentOf(state, x.code).lead === me.unitId && lastIssues(x.d))
   const review = ds.filter((x) => (['submitted', 'reviewing'].includes(x.d.status) || hasParts(x.d)) && x.d.reviewerId === me.id)
   if (review.length) push(review.some((x) => x.d.reviewDue && x.d.reviewDue < todayISO()) ? 'critical' : 'blue', `${review.length} hồ sơ chờ bạn thẩm định`, codesOf(review), '/review')
-  if (reviewer) count('submitted', 'blue', 'hồ sơ mới gửi, chưa phân công thẩm định', '/review', (x) => !x.d.reviewerId)
-  if (reviewer) count('partial', 'blue', 'hồ sơ mới gửi một phần, chưa phân công thẩm định', '/review', (x) => !x.d.reviewerId && hasParts(x.d))
+  const turn = ds.filter((x) => x.d.step && waitingOn(state, x.code).includes(me.id))
+  if (turn.length) push(turn.some((x) => x.d.reviewDue < todayISO()) ? 'critical' : 'blue', `${turn.length} hồ sơ đến bước bạn xử lý`, codesOf(turn), turn.length === 1 ? `/standards/${turn[0].code}?tab=dossier` : '/review')
+  if (reviewer) count('submitted', 'blue', 'hồ sơ mới gửi, chưa phân công thẩm định', '/review', (x) => !reviewerOf(state, x.d))
+  if (reviewer) count('partial', 'blue', 'hồ sơ mới gửi một phần, chưa phân công thẩm định', '/review', (x) => !reviewerOf(state, x.d) && hasParts(x.d))
+  if (reviewer) count('reviewing', 'warning', 'hồ sơ không còn thẩm định viên, cần phân công lại', '/review', (x) => !x.d.step && !reviewerOf(state, x.d))
   if (isLeader) {
     count('pending', 'blue', 'hồ sơ chờ phê duyệt', '/review')
     count('approved', 'warning', 'hồ sơ đã duyệt còn tiêu chí Không đạt chưa quyết định khắc phục', '/review', (x) => undecided(state, x.code).length)
   }
   if (isLeader || isAdmin) for (const r of state.rounds.filter((r) => r.status === 'draft')) push('warning', `Kỳ "${r.name}" chưa mở`, '', '/rounds')
   if (reviewer) {
-    const eff = state.tasks.filter((t) => canConfirmEffect(me, t)).length
+    const eff = state.tasks.filter((t) => canConfirmEffect(state.tasks, me, t)).length
     if (eff) push('blue', `${eff} hành động cải tiến chờ xác nhận hiệu quả`, '', '/capa')
   }
 
@@ -447,12 +471,12 @@ export function alertsFor(state, me, all = allWork(state)) {
     const rej = (state.support || []).filter((q) => q.status === 'rejected' && !q.arbitrated)
     if (rej.length) push('warning', `${rej.length} yêu cầu hỗ trợ bị từ chối cần phân xử`, '', '/assign')
     const esc = escalations(state, list).filter((e) => e.level >= 2)
-    if (esc.length) push('critical', `${esc.length} việc đã báo vượt cấp lên QLCL`, 'Quá hạn trên 7 ngày hoặc báo vướng mắc', '/progress?tab=esc')
+    if (esc.length) push('critical', `${esc.length} việc đã báo vượt cấp lên QLCL`, 'Quá hạn trên 7 ngày hoặc báo vướng mắc', '/progress?tab=esc&lv=2')
   }
   // Lãnh đạo chỉ đạo
   if (isLeader) {
     const esc = escalations(state, list).filter((e) => e.level >= 3 && (!e.leader || e.leader === me.id))
-    if (esc.length) push('critical', `${esc.length} việc quá hạn trên 14 ngày ở tiêu chuẩn bạn chỉ đạo`, '', '/progress?tab=esc')
+    if (esc.length) push('critical', `${esc.length} việc quá hạn trên 14 ngày ở tiêu chuẩn bạn chỉ đạo`, '', '/progress?tab=esc&lv=3')
   }
   for (const m of state.milestones) {
     const d = daysLeft(m.due)

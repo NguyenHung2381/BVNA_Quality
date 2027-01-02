@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, Send, Undo2, X } from 'lucide-react'
 import { Modal, Field, NoteModal, Options, ModalFoot, Select, need, Why } from './ui'
 import RespModal from './RespModal'
-import { useStore, useMe, canManageAll, canSetLead, isUnitHead, unitName, personName } from '../store'
+import { useStore, useMe, canSetLead, isUnitHead, unitName, personName } from '../store'
 import { STD_BY_CODE } from '../data/catalog'
 import { ACK, SUPPORT_ACK, ackDue, isUnsent, leaderOf, needsAck, parseKey, resolveResp, respAt, scopeLabel, supportAckOf } from '../lib/resp'
 import { critsOf, fmtDate, fmtDateTime, todayISO } from '../lib/rules'
@@ -15,7 +15,7 @@ export default function AckControl({ respKey, compact }) {
   const r = respAt(state, respKey)
   const { lead, ack, ackStatus } = r
   if (!lead) return <span className="badge b-chua">Chưa có khoa chủ trì</span>
-  const isHead = me.role === 'manager' && me.unitId === lead
+  const isHead = isUnitHead(me, { lead })
   const due = ackDue(r)
   const title = ack
     ? `${ACK[ackStatus].label} · ${personName(state, ack.by)} · ${fmtDateTime(ack.at)}${ack.note ? ` — ${ack.note}` : ''}`
@@ -34,8 +34,9 @@ export default function AckControl({ respKey, compact }) {
           <Send size={13} /> Gửi
         </button>
       )}
-      {(isHead || canManageAll(me)) && needsAck(r) && (
-        <button type="button" className="btn sm" onClick={() => api.ackResp(respKey, 'accepted')} title="Khoa chủ trì xác nhận nhận phạm vi này">
+      {/* detail: bấm đúp nút Gửi thì lần bấm thứ hai rơi vào nút này, bỏ qua */}
+      {isHead && needsAck(r) && (
+        <button type="button" className="btn sm" onClick={(e) => e.detail < 2 && api.ackResp(respKey, 'accepted')} title="Khoa chủ trì xác nhận nhận phạm vi này">
           <Check size={13} /> Nhận
         </button>
       )}

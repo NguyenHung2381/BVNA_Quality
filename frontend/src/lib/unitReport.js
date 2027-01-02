@@ -1,7 +1,7 @@
 // Giai đoạn 3: báo cáo theo khoa (xuất Excel)
 import { reportText } from './report'
 import { RESULTS, fmtDate, isOverdue, TASK_STATUS, todayISO } from './rules'
-import { allWork, WORK, SUPPORT, workDone } from './work'
+import { allWork, WORK, SUPPORT, supportOpen, workDone } from './work'
 import { downloadExcel } from './export'
 import { unitName, personName } from '../store'
 
@@ -61,12 +61,12 @@ export function exportUnit(state, unitId) {
     S.pass,
     'Không đạt',
     S.fail,
-    'Được nhờ hỗ trợ',
+    'Tiêu chí hỗ trợ theo phân công',
     S.sup.length,
-    'Yêu cầu nhận',
-    S.supIn.length,
-    'Yêu cầu gửi',
-    S.supOut.length,
+    'Yêu cầu nhận đang mở',
+    S.supIn.filter(supportOpen).length,
+    'Yêu cầu gửi đang mở',
+    S.supOut.filter(supportOpen).length,
   ])
   rows.push(blank())
   rows.push(section('II. MỤC TIÊU KHOA CHỦ TRÌ'))

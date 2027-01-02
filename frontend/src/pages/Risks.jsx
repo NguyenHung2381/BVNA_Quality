@@ -1,23 +1,24 @@
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
-import { useStore, useMe, assignmentOf, canConfirmEffect, canManageAll, effectBlock, personName, unitName } from '../store'
+import { useStore, useMe, assignmentOf, canConfirmEffect, canManageAll, personName, unitName } from '../store'
 import { critKey } from '../data/catalog'
 import { dossierOf, filterStds } from '../lib/dossier'
 import { FREQ, IMPACT, RISK, allCrits, fmtDate, isHighRisk, isOverdue, riskOf } from '../lib/rules'
 import { visibleCrits } from '../lib/view'
 import { respOf } from '../lib/resp'
-import { workDue } from '../lib/work'
+import { fixDue, fixOwner } from '../lib/work'
 import DataTable from '../components/DataTable'
-import { DateInput, Field, Modal, RiskBadge, ScopeFilter, StatusBadge, Options, ModalFoot, PageHead, RiskMatrix, Select, need } from '../components/ui'
+import { RiskBadge, ScopeFilter, StatusBadge, Options, PageHead, RiskMatrix, Select } from '../components/ui'
+import EffectModal from '../components/EffectModal'
 import TaskModal, { newTask } from '../components/TaskModal'
 
 const RANK = { ratcao: 0, cao: 1, tb: 2, thap: 3 }
 
-export default function Risks() {
+export default function Risks({ query }) {
   return (
     <div className="page">
-      <PageHead title="Nguy cơ" sub="Tiêu chí Không đạt xếp theo ma trận nguy cơ (Bảng 3). Sau khi thẩm định xong, Ban Giám đốc quyết định tiêu chí nào cần khắc phục ở hồ sơ tiêu chuẩn." />
-      <Register />
+      <PageHead title="Nguy cơ" sub="Tiêu chí Không đạt xếp theo ma trận nguy cơ (Bảng 3). Ban Giám đốc quyết định khắc phục ở hồ sơ tiêu chuẩn." />
+      <Register query={query} />
     </div>
   )
 }
@@ -41,11 +42,12 @@ export function CapaPage() {
   )
 }
 
-function Register() {
+function Register({ query }) {
   const { state } = useStore()
   const me = useMe()
-  const [scope, setScope] = useState({ unit: '', prio: '' })
+  const [scope, setScope] = useState({ unit: query.get('unit') || '', prio: query.get('prio') || '' })
   const [cell, setCell] = useState('') // 'tần suất-hậu quả'
+  const [high, setHigh] = useState(Number(query.get('high')) || 0) // từ Tổng quan: chỉ nguy cơ Cao, Rất cao của tiêu chí đến mức này
   const [task, setTask] = useState(null)
   const rows = useMemo(() => {
     const seen = visibleCrits(state, me)
@@ -57,7 +59,7 @@ function Register() {
       .map((x) => ({ ...x, risk: riskOf(x.a.freq, x.a.impact) }))
       .sort((a, b) => (RANK[a.risk] ?? -1) - (RANK[b.risk] ?? -1)) // chưa đánh giá nguy cơ lên đầu
   }, [state, me, scope])
-  const shown = cell ? rows.filter((x) => `${x.a.freq}-${x.a.impact}` === cell) : rows
+  const shown = rows.filter((x) => (!cell || `${x.a.freq}-${x.a.impact}` === cell) && (!high || (isHighRisk(x.risk) && x.c.level <= high)))
   const unrated = rows.filter((x) => !x.risk).length
   return (
     <>
@@ -72,7 +74,7 @@ function Register() {
               const id = `${freq}-${impact}`
               const n = rows.filter((x) => `${x.a.freq}-${x.a.impact}` === id).length
               return (
-                <button type="button" className={`cell-btn ${cell === id ? 'on' : ''}`} disabled={!n} aria-pressed={cell === id} title={`${FREQ[freq - 1]}, ${IMPACT[impact - 1]}: ${RISK[k].label}`} onClick={() => setCell(cell === id ? '' : id)}>
+                <button type="button" className={`cell-btn ${cell === id ? 'on' : ''}`} disabled={!n} aria-pressed={cell === id} title={`${FREQ[freq - 1]}, ${IMPACT[impact - 1]}: ${RISK[k].label}`} onClick={() => (setCell(cell === id ? '' : id), setHigh(0))}>
                   {n}
                 </button>
               )
@@ -81,8 +83,9 @@ function Register() {
         </div>
         <p className="muted small">
           Bấm một ô để lọc danh sách. {unrated > 0 && `${unrated} tiêu chí Không đạt chưa đánh giá nguy cơ.`}{' '}
-          {cell && (
-            <button type="button" className="link-btn" onClick={() => setCell('')}>
+          {high > 0 && `Đang xem ${shown.length} tiêu chí nguy cơ Cao, Rất cao${high < 3 ? ` trong các mức kỳ phải đánh giá (đến Mức ${high})` : ''}. `}
+          {(cell || high > 0) && (
+            <button type="button" className="link-btn" onClick={() => (setCell(''), setHigh(0))}>
               Bỏ lọc
             </button>
           )}
@@ -92,7 +95,7 @@ function Register() {
         stt
         rows={shown}
         rowKey={({ s, c }) => `${s.code}#${c.no}`}
-        resetKey={`${scope.unit}|${scope.prio}|${cell}`}
+        resetKey={`${scope.unit}|${scope.prio}|${cell}|${high}`}
         noun="tiêu chí"
         empty="Không có tiêu chí Không đạt"
         cols={[
@@ -121,7 +124,7 @@ function Register() {
           {
             head: 'Việc khắc phục',
             cell: ({ s, c, a, risk }) => {
-              const tasks = state.tasks.filter((t) => t.standardCode === s.code && t.criteria?.includes(c.no))
+              const tasks = state.tasks.filter((t) => t.standardCode === s.code && !t.supportId && t.criteria?.includes(c.no))
               const fix = dossierOf(state, s.code)?.fixes?.[c.no]
               if (tasks.length)
                 return tasks.map((t) => (
@@ -148,8 +151,8 @@ function Register() {
                         capa: { cause: '', immediate: '', indicator: '', target: '' },
                         title: `Khắc phục tiêu chí ${s.code}.${c.no}`,
                         description: [a.gap && `Khoảng trống: ${a.gap}`, a.solution && `Giải pháp: ${a.solution}`].filter(Boolean).join('\n'),
-                        assigneeId: a.ownerId || respOf(state, s.code, c.no).focal || '',
-                        due: a.due || workDue(state, s.code, c.no).due || '',
+                        assigneeId: fixOwner(state, s.code, c.no) || '',
+                        due: fixDue(state, s.code, c.no),
                         priority: isHighRisk(risk) ? 'high' : 'normal',
                       }),
                     )
@@ -233,7 +236,7 @@ function Capa({ list }) {
               return (
                 <>
                   <span className={`badge ${isOverdue(t) ? 's-overdue' : cls}`}>{isOverdue(t) ? 'Quá hạn' : label}</span>
-                  {canConfirmEffect(me, t) && (
+                  {canConfirmEffect(state.tasks, me, t) && (
                     <button className="btn sm" onClick={() => setConfirming(t)}>
                       Xác nhận hiệu quả
                     </button>
@@ -247,65 +250,5 @@ function Capa({ list }) {
       {task && <TaskModal task={task} onClose={() => setTask(null)} />}
       {confirming && <EffectModal task={confirming} onClose={() => setConfirming(null)} />}
     </>
-  )
-}
-
-function EffectModal({ task, onClose }) {
-  const { api } = useStore()
-  const [f, setF] = useState({ ok: true, value: '', note: '', due: '', residual: '' })
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
-  const block = effectBlock(task, f.ok)
-  const why = need(!f.value.trim() && 'kết quả đo', !f.ok && !f.note.trim() && 'nguyên nhân chưa hiệu quả', !f.ok && !f.due && 'hạn mới') || (block && 'Việc chưa có minh chứng hoàn thành')
-  return (
-    <Modal
-      title="Xác nhận hiệu quả"
-      onClose={onClose}
-      footer={
-        <ModalFoot
-          onClose={onClose}
-          why={why}
-          onClick={() => {
-            api.confirmEffect(task.id, f)
-            onClose()
-          }}
-        >
-          {f.ok ? 'Xác nhận có hiệu quả' : 'Mở lại việc'}
-        </ModalFoot>
-      }
-    >
-      <p>
-        <b>{task.title}</b>
-        <br />
-        <span className="muted small">
-          {task.capa.indicator || 'Chưa ghi chỉ số'} {task.capa.target && `, mục tiêu ${task.capa.target}`}
-        </span>
-      </p>
-      <div className="form-grid">
-        <Field label="Kết quả đo sau thực hiện *" full>
-          <input value={f.value} onChange={set('value')} placeholder="VD: tuân thủ 27/30 = 90%, tháng 03/2027" autoFocus />
-        </Field>
-        <Field label="Kết luận" full>
-          <Select value={f.ok ? '1' : '0'} onChange={(e) => setF({ ...f, ok: e.target.value === '1' })}>
-            <option value="1">Có hiệu quả, đóng việc</option>
-            <option value="0">Chưa hiệu quả, mở lại việc với hạn mới</option>
-          </Select>
-        </Field>
-        {block && <div className="callout small warn-callout full">{block}</div>}
-        <Field label="Nguy cơ còn lại" full>
-          <Select value={f.residual} onChange={set('residual')}>
-            <option value="">— Chưa đánh giá —</option>
-            <Options items={Object.entries(RISK).map(([k, r]) => [k, r.label])} />
-          </Select>
-        </Field>
-        <Field label={f.ok ? 'Nhận xét' : 'Nguyên nhân chưa hiệu quả, cần điều chỉnh gì *'} full>
-          <textarea rows={2} value={f.note} onChange={set('note')} />
-        </Field>
-        {!f.ok && (
-          <Field label="Hạn mới *">
-            <DateInput value={f.due} onChange={set('due')} />
-          </Field>
-        )}
-      </div>
-    </Modal>
   )
 }

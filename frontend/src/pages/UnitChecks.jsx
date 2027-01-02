@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useStore, useMe, canManageAll, canSetLead, canViewAll, personName, unitName } from '../store'
-import { critKey } from '../data/catalog'
+import { STANDARDS, critKey } from '../data/catalog'
+import { isCheckLocked, isResultLocked, rulesOf } from '../lib/coop'
 import { RESULTS, critsOf, fmtDate, isOverdue, isScoring } from '../lib/rules'
 import { dossierOf, isAppraised } from '../lib/dossier'
 import { parseKey } from '../lib/resp'
@@ -19,6 +20,8 @@ export default function UnitChecks({ query }) {
   const round = state.rounds.find((r) => r.id === state.activeRoundId)
   const rows = useMemo(() => checkRows(state), [state])
   const scoring = round && round.kind !== 'assign'
+  // tiêu chuẩn dùng hai khoa chấm độc lập; người của khoa chỉ thấy tiêu chuẩn khoa được phân
+  const double = scoring ? STANDARDS.filter((s) => (viewAll || rows.some((r) => r.s === s && r.unit === me.unitId)) && rulesOf(state, s.code).grade === 'double').map((s) => s.code) : []
   const items = [['sum', 'Tổng hợp'], canSetLead(me) && ['assign', 'Phân tiêu chí cho khoa'], ['fill', 'Khoa chấm']].filter(Boolean)
   return (
     <div className="page">
@@ -27,7 +30,7 @@ export default function UnitChecks({ query }) {
         sub={
           <>
             {scoring && `Kỳ "${round.name}"${round.date ? `, hạn ${fmtDate(round.date)}` : ''}. `}
-            Phòng QLCL phân tiêu chí, từng khoa tự chấm phần của mình, kết quả tự lưu và tổng hợp ngay. Ban Giám đốc quyết định khắc phục sau khi thẩm định xong.
+            Từng khoa tự chấm phần được phân, kết quả tự lưu.
           </>
         }
       />
@@ -44,6 +47,12 @@ export default function UnitChecks({ query }) {
         </section>
       ) : (
         <>
+          {double.length > 0 && (
+            <div className="callout small">
+              <b>Hai khoa chấm độc lập</b> ở {double.length === STANDARDS.length ? 'mọi tiêu chuẩn' : `tiêu chuẩn ${double.slice(0, 8).join(', ')}${double.length > 8 ? ` và ${double.length - 8} tiêu chuẩn khác` : ''}`}: kết quả khoa chấm ở đây được đối chiếu với kết quả của khoa chủ trì. Khoa chủ trì chỉ thấy kết quả này khi cả hai bên đã chấm, và từ lúc đó điểm ở đây bị khóa, chỉ còn sửa được ghi chú.
+              {canSetLead(me) && ' Mỗi tiêu chí phải được phân cho ít nhất một khoa khác khoa chủ trì.'}
+            </div>
+          )}
           {viewAll && <Tabs value={tab} onChange={setTab} items={items} />}
           {viewAll && tab === 'sum' && <Summary rows={rows} />}
           {canSetLead(me) && tab === 'assign' && <AssignChecks key={round.id} rows={rows} round={round} />}
@@ -159,7 +168,8 @@ function Summary({ rows }) {
                     const { s, c } = r
                     const tasks = state.tasks.filter((t) => t.standardCode === s.code && t.unitId === r.unit && t.criteria?.includes(c.no))
                     const d = dossierOf(state, s.code)
-                    const canFix = isAppraised(d) && (me.role === 'leader' || (canManageAll(me) && d.fixes?.[c.no]))
+                    const ready = isAppraised(d) || !!d?.fixes // quy trình riêng có thể quyết định khắc phục trước khi phê duyệt
+                    const canFix = ready && (me.role === 'leader' || (canManageAll(me) && d.fixes?.[c.no]))
                     return (
                       <>
                         {tasks.map((t) => (
@@ -167,7 +177,7 @@ function Summary({ rows }) {
                             <StatusBadge status={t.status} overdue={isOverdue(t)} />
                           </button>
                         ))}
-                        {!tasks.length && <div className="small tone-text-warning-ink">{!isAppraised(d) ? 'Chờ thẩm định xong' : canFix ? 'Chưa có việc' : 'Chờ Ban Giám đốc quyết định'}</div>}
+                        {!tasks.length && <div className="small tone-text-warning-ink">{!ready ? 'Chờ thẩm định xong' : canFix ? 'Chưa có việc' : 'Chờ Ban Giám đốc quyết định'}</div>}
                         {!tasks.length && canFix && (
                           <button type="button" className="btn sm" onClick={() => plan(r)}>
                             Giao khắc phục
@@ -254,7 +264,7 @@ function Fill({ rows, round, start }) {
   const unit = viewAll ? pick : me.unitId
   const mine = rows.filter((r) => r.unit === unit)
   const n = checkStats(mine)[unit]
-  const editable = isScoring(round) && canFillCheck(me, unit)
+  const canFill = isScoring(round) && canFillCheck(me, unit)
   const shown = mine.filter((r) => !result || (r.x.result || 'chua') === result)
   const stds = [...new Set(shown.map((r) => r.s))]
   return (
@@ -276,9 +286,11 @@ function Fill({ rows, round, start }) {
       {stds.map((s) => (
         <section key={s.code} className="card tight unit-std">
           <h3 className="pad">
-            <span className="code">{s.code}</span> {s.title}
+            <span className="code">{s.code}</span> {s.title} {rulesOf(state, s.code).grade === 'double' && <span className="badge s-doing">Đối chiếu với khoa chủ trì</span>}
           </h3>
           {shown.filter((r) => r.s === s).map(({ c, x }) => {
+            const editable = canFill && !isCheckLocked(state, unit, s.code, c.no)
+            const locked = editable && isResultLocked(state, unit, s.code, c.no)
             const save = (patch) => api.fillCheck(round.id, unit, s.code, c.no, patch)
             const label = x.result === 'khongdat' ? 'Nội dung chưa đạt, nguyên nhân' : 'Minh chứng, ghi chú'
             return (
@@ -290,6 +302,7 @@ function Fill({ rows, round, start }) {
                     <div className="crit-meta">
                       <span className={`lv-pill lv${c.level}`}>Mức {c.level}</span>
                       <ResultBadge result={x.result} />
+                      {locked && <span className="badge b-chua">Đã khóa điểm</span>}
                       {x.by && (
                         <span className="muted small">
                           {personName(state, x.by)}, {fmtDate(x.at)}
@@ -310,7 +323,7 @@ function Fill({ rows, round, start }) {
                       x.note && <div className="small">{x.note}</div>
                     )}
                   </div>
-                  <ResultPicker label={`Kết quả tiêu chí ${s.code}.${c.no}`} value={x.result} disabled={!editable} onPick={(k) => save({ result: x.result === k ? null : k })} />
+                  <ResultPicker label={`Kết quả tiêu chí ${s.code}.${c.no}`} value={x.result} disabled={!editable || locked} onPick={(k) => save({ result: x.result === k ? null : k })} />
                 </div>
               </div>
             )

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 import { Gate } from './components/Account.jsx'
-import { AskHost } from './components/ui.jsx'
+import { AskHost, ErrorBoundary } from './components/ui.jsx'
 
 // Nạp phông bằng JS để không chặn hiển thị: máy không ra được Internet vẫn vào ngay với phông dự phòng
 const fonts = document.createElement('link')
@@ -14,7 +14,9 @@ document.head.append(fonts)
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <Gate>
-      <App />
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </Gate>
     <AskHost />
   </StrictMode>,

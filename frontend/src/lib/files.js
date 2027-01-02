@@ -1,7 +1,6 @@
 // Tệp minh chứng nằm trên máy chủ. Dữ liệu chính chỉ giữ mã tệp.
-import { fmtSize } from './report'
+import { fileBlock } from './report'
 import { call, serial } from './sync'
-export const MAX_FILE = 20 * 1024 * 1024
 
 // id: mã cũ của tệp, khi khôi phục từ bản sao lưu
 export async function putFile(file, id) {
@@ -9,12 +8,13 @@ export async function putFile(file, id) {
   return (await res.json()).id
 }
 
-// Tải lần lượt nhiều tệp, xong tệp nào gọi onFile(mã tệp, tệp). Trả về lý do của các tệp không thêm được
-export async function putFiles(list, onFile) {
+// Tải lần lượt nhiều tệp theo cấu hình up (config.uploads), xong tệp nào gọi onFile(mã tệp, tệp). Trả về lý do của các tệp không thêm được
+export async function putFiles(list, up, onFile) {
   const failed = []
   for (const f of list) {
-    if (f.size > MAX_FILE) {
-      failed.push(`${f.name} lớn hơn ${fmtSize(MAX_FILE)}`)
+    const block = fileBlock(f, up)
+    if (block) {
+      failed.push(`${f.name} ${block}`)
       continue
     }
     try {

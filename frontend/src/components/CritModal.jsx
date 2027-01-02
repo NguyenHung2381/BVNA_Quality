@@ -2,7 +2,7 @@
 // CritReport: phần nhập nằm ngay trong trang tiêu chí. CritModal: hộp mở từ danh sách việc, chỉ hiện đúng tiêu chí đó.
 import { useEffect, useRef, useState } from 'react'
 import { AlertOctagon, Check, HandHelping, Pencil, Send, Undo2 } from 'lucide-react'
-import { useStore, useMe, canApproveCrit, canApproveWork, canRequestSupport, DIRECT_NOTE, canWorkCrit, isLocked, isUnitHead, personName, unitName } from '../store'
+import { useStore, useMe, canApproveCrit, canApproveWork, canPassWork, canStandInWork, workStep, canRequestSupport, DIRECT_NOTE, canWorkCrit, isLocked, isUnitHead, personName, unitName } from '../store'
 import { STD_BY_CODE, critKey } from '../data/catalog'
 import { same } from '../lib/records'
 import { getSnapshot, refresh } from '../lib/sync'
@@ -11,6 +11,7 @@ import { gradesWork, workDone, workDue, workStatus } from '../lib/work'
 import { critOf, dropText, fmtDate, isScoring, todayISO } from '../lib/rules'
 import { cleanReport, hasReport, normReport, proofsOf, reportBlock } from '../lib/report'
 import { ask, say, DiscardModal, Modal, StatusBadge, go, useWarnLeave, Why } from './ui'
+import { StepNote, standIn } from './Steps'
 import { DueText, SupportRow, WorkLog, submitLabel, WorkModal, WorkSteps } from './Work'
 import { ReqNote } from './AckControl'
 import { DocModal, newDoc } from '../pages/Documents'
@@ -210,7 +211,9 @@ export default function CritModal({ code, no, onClose }) {
     onClose()
     if (submit && isUnitHead(me, c) && grade) go(`/standards/${code}?c=${no}`) // trưởng khoa tự làm: nộp xong chấm luôn
   }
-  const approve = canApproveWork(me, c, w) && status === 'review'
+  const approve = canApproveWork(state, me, c, w) && status === 'review'
+  const step = status === 'review' ? workStep(state, c, w) : null
+  const pass = !!step && canPassWork(state, me, c, w)
 
   return (
     <Modal
@@ -244,13 +247,18 @@ export default function CritModal({ code, no, onClose }) {
               </button>
             </>
           )}
-          {approve && (
+          {step && canStandInWork(state, me, c, w) && (
+            <button type="button" className="btn" onClick={() => standIn(step, () => (api.passWork(k, lbl), onClose()))}>
+              <Check size={14} /> Duyệt thay
+            </button>
+          )}
+          {(approve || pass) && (
             <>
               <button type="button" className="btn" onClick={() => setModal({ mode: 'return', c, done: true })}>
                 <Undo2 size={14} /> Trả lại
               </button>
-              <button type="button" className="btn primary" onClick={() => (grade ? go(`/standards/${code}?c=${no}`) : api.setWork(k, { status: 'approved' }, `Khoa duyệt bằng chứng ${lbl}`), onClose())}>
-                <Check size={14} /> {grade ? 'Chấm, duyệt' : 'Duyệt'}
+              <button type="button" className="btn primary" onClick={() => (pass ? api.passWork(k, lbl) : grade ? go(`/standards/${code}?c=${no}`) : api.setWork(k, { status: 'approved' }, `Khoa duyệt bằng chứng ${lbl}`), onClose())}>
+                <Check size={14} /> {grade && !pass ? 'Chấm, duyệt' : 'Duyệt'}
               </button>
             </>
           )}
@@ -272,6 +280,7 @@ export default function CritModal({ code, no, onClose }) {
         </div>
       </div>
       <WorkSteps code={code} no={no} status={status} overdue={overdue} />
+      <StepNote step={step} />
       <ReqNote req={r.req} />
       {w.direct && <div className="muted small">{DIRECT_NOTE}, không qua bước khoa duyệt.</div>}
       {status === 'returned' && w.note && (

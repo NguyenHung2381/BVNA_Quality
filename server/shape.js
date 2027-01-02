@@ -3,6 +3,7 @@
 // Kiểu là hàm (giá trị, giá trị cũ) → null nếu đúng, hoặc đường dẫn đến chỗ sai. Phần không đổi so với bản cũ thì không xét, để dữ liệu có từ trước vẫn sửa được chỗ khác.
 import { isDeepStrictEqual } from 'node:util'
 import { STD_BY_CODE } from '../frontend/src/data/catalog.js'
+import { configShape } from '../frontend/src/lib/config.js'
 import { rulesIssue } from '../frontend/src/lib/coop.js'
 import { DOSSIER } from '../frontend/src/lib/dossier.js'
 import { flowShape } from '../frontend/src/lib/flow.js'
@@ -46,7 +47,7 @@ const strs = (...keys) => Object.fromEntries(keys.map((k) => [k, str]))
 const note = obj({ at: day, ...strs('by', 'text', 'note') })
 const stamp = { at: day, by: str }
 const file = obj(strs('fileId', 'name'))
-const history = list(obj({ ...stamp, ...strs('status', 'note') }))
+const history = list(obj({ ...stamp, ...strs('status', 'note', 'name'), instead: bool }))
 const report = obj({
   ...strs('work', 'result', 'issues'),
   finishedAt: day,
@@ -65,7 +66,7 @@ const SHAPES = {
   milestones: ['Mốc kế hoạch', { title: must(str), due: must(day), status: oneOf('todo', 'doing', 'done'), ...strs('label', 'owner', 'note'), docIds: list(str), sessions: list(obj({ title: str, date: day, ...strs('place', 'note'), people: must(list(str)) })) }],
   tasks: ['Công việc', {
     title: must(str), status: must(keyOf(TASK_STATUS)), priority: keyOf(TASK_PRIORITY), ...strs('description', 'unitId', 'assigneeId', 'createdBy', 'ownerId', 'trackerId', 'parentId', 'supportId'), standardCode: code, criteria: list(num), collaborators: list(str),
-    start: day, due: day, createdAt: day, updatedAt: day, doneAt: day, progress: num, checklist: list(obj({ text: str, goal: str, due: day, done: bool, by: str })), comments: list(note), history, report, remind: note, returned: note,
+    start: day, due: day, createdAt: day, updatedAt: day, doneAt: day, progress: num, passed: list(str), checklist: list(obj({ text: str, goal: str, due: day, done: bool, by: str })), comments: list(note), history, report, remind: note, returned: note,
     capa: obj({ ...strs('cause', 'immediate', 'solution', 'resources', 'indicator', 'target'), effects: list(obj({ ...stamp, ok: bool, ...strs('value', 'note'), residual: oneOf('', ...Object.keys(RISK)) })) }),
   }],
   support: ['Yêu cầu hỗ trợ', { code: must(code), nos: list(num), status: must(keyOf(SUPPORT)), ...strs('content', 'fromUnit', 'toUnit', 'assigneeId', 'createdBy', 'taskId', 'reason', 'result', 'arbitration'), arbitrated: bool, due: day, createdAt: day, acceptedAt: day, doneAt: day, history }],
@@ -77,7 +78,7 @@ const SHAPES = {
   metrics: ['Số liệu', { name: must(str), value: text, target: text, ...strs('measure', 'source', 'unitId', 'roundId', 'note', 'better', 'createdBy'), period: month, createdAt: day, confirmed: obj(stamp) }],
   overrides: ['Tiêu chuẩn', { ...strs('lead', 'leader', 'coopNote'), coop: list(str), due: day, priority: num, applicable: bool, scope: decision, scopes: map(decision), off: map(map(decision)), crits: map(obj({ ...stamp, text: must(str), basis: str, level: range(3), skip: list(str) })) }],
   resp: ['Phân công', { ...strs('lead', 'focal', 'note', 'proof'), support: list(str), due: day, ack: obj({ at: must(day), ...strs('by', 'status', 'note', 'lead', 'to'), kept: bool }), sent: obj({ at: must(day), by: str }), supportAck: map(obj({ ...stamp, ...strs('status', 'note') })) }],
-  work: ['Tiến độ tiêu chí', { status: oneOf('doing', 'review', 'returned', 'approved', 'verified'), due: day, ...strs('evidence', 'note', 'submittedBy', 'approvedBy', 'verifiedBy', 'updatedBy'), submittedAt: day, approvedAt: day, verifiedAt: day, updatedAt: day, direct: bool, blocker: note, history, report }],
+  work: ['Tiến độ tiêu chí', { passed: list(str), status: oneOf('doing', 'review', 'returned', 'approved', 'verified'), due: day, ...strs('evidence', 'note', 'submittedBy', 'approvedBy', 'verifiedBy', 'updatedBy'), submittedAt: day, approvedAt: day, verifiedAt: day, updatedAt: day, direct: bool, blocker: note, history, report }],
   assessments: ['Kết quả tiêu chí', {
     result, method: oneOf('', ...Object.keys(METHODS)), ...strs('evidence', 'gap', 'solution', 'sampleScope', 'ownerId', 'updatedBy'), due: day, updatedAt: day, docIds: list(str), freq: range(5), impact: range(5), sampleOk: count, sampleTotal: count,
     samples: list(obj({ ok: bool, ...strs('ref', 'note'), files: list(file) })), decided: obj({ ...stamp, result, note: str }),
@@ -86,6 +87,7 @@ const SHAPES = {
     status: must(keyOf(DOSSIER)), step: str, version: num, ...strs('submittedBy', 'reviewerId'), submittedAt: day, reviewDue: day, fixes: map(bool), parts: map(str), votes: map(obj({ at: day, ok: bool, note: str })),
     history: list(obj({ ...stamp, ...strs('status', 'note', 'name', 'label'), issues: list(obj({ no: num, reason: str })), fixes: map(bool), results: map(str), nos: list(num), checked: list(str) })),
   }],
+  settings: ['Cấu hình', {}],
   reminders: ['Kết quả nhắc việc', { ...stamp, note: str }],
   unitChecks: ['Khoa tự đánh giá', { items: must(map(obj({ ...stamp, result, note: str }))) }],
   coop: ['Phần khoa hỗ trợ', { items: must(map(obj({ ...stamp, doneAt: day, report, agree: obj({ ...stamp, ok: bool, result, note: str }) }))) }],
@@ -99,6 +101,7 @@ export function shapeIssue({ collection, id, data }, old) {
   if (at != null) return `${name}: trường ${at} thiếu hoặc không hợp lệ`
   const round = collection === 'rounds' && (passIssue(data) || rulesIssue(data.rules) || (data.flow != null && flowShape(data.flow)))
   if (round) return `${name}: ${round}`
+  if (collection === 'settings') return id === 'config' ? configShape(data) : `${name}: không có mục cấu hình này`
   if (collection === 'dossiers' && data.status === 'partial' && !data.parts) return `${name}: thiếu danh sách tiêu chí đã gửi`
   // mã gắn với tiêu chuẩn không có thật cũng làm hỏng trang
   if (['overrides', 'resp', 'work', 'dossiers', 'unitChecks', 'coop', 'assessments'].includes(collection) && !Object.hasOwn(STD_BY_CODE, parseKey(id.split('/').at(-1)).code)) return `${label} ${recordKey({ collection, id })}: không có tiêu chuẩn này`

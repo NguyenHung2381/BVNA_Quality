@@ -9,6 +9,9 @@ import {
   canWorkCrit,
   canApproveCrit,
   canApproveWork,
+  canPassWork,
+  canStandInWork,
+  workStep,
   isUnitHead,
   canRequestSupport,
   canHandleSupport,
@@ -18,7 +21,7 @@ import {
   canManageScope,
   DIRECT_NOTE,
 } from '../store'
-import { StepEditor, newStep } from './Steps'
+import { StepEditor, StepNote, newStep, standIn } from './Steps'
 import { STD_BY_CODE, critKey } from '../data/catalog'
 import { WORK, SUPPORT, assignBlock, gradesWork, workDue, workDone, workStatus } from '../lib/work'
 import { targetOf } from '../lib/dossier'
@@ -76,7 +79,15 @@ export function WorkActions({ c, onModal, onAssign, size = 'sm', compact }) {
   if (can && c.status === 'ready' && c.focal) add('', 'Bắt đầu', Play, () => api.setWork(k, { status: 'doing' }, `Bắt đầu thực hiện ${lbl}`))
   if (can && ['ready', 'doing', 'returned'].includes(c.status) && c.focal) add('primary', compact ? 'Nộp' : submitLabel(me, c), Send, open('submit'), submitLabel(me, c))
   if (onAssign && canManageScope(me, c.lead) && active && !assignBlock(state, c.code, c.no)) add('', 'Phân việc', Split, onAssign, 'Phân việc cho tổ trưởng, nhân viên trong khoa')
-  if (canApproveWork(me, c, c.w) && c.status === 'review') {
+  if (c.status === 'review' && canPassWork(state, me, c, c.w)) {
+    add('primary', 'Duyệt', Check, () => api.passWork(k, lbl), `Duyệt ở bước "${workStep(state, c, c.w).name}"`)
+    add('', 'Trả lại', Undo2, open('return'))
+  }
+  if (c.status === 'review' && canStandInWork(state, me, c, c.w)) {
+    const step = workStep(state, c, c.w)
+    add('ghost', 'Duyệt thay', Check, () => standIn(step, () => api.passWork(k, lbl)), `Duyệt thay bước "${step.name}"`)
+  }
+  if (canApproveWork(state, me, c, c.w) && c.status === 'review') {
     if (gradesWork(state, me, c.code, c.no)) add('primary', 'Chấm, duyệt', Check, () => go(`/standards/${c.code}?c=${c.no}`), 'Xem minh chứng và chấm; chấm xong là duyệt')
     else add('primary', 'Duyệt', Check, () => api.setWork(k, { status: 'approved' }, `Khoa duyệt bằng chứng ${lbl}`))
     add('', 'Trả lại', Undo2, open('return'))
@@ -200,10 +211,15 @@ export function CritBar({ code, cr, r, openTasks = 0, onResp, onTask }) {
   if (r.lead && needsAck(r) && isUnitHead(me, r)) next.push(['Nhận phân công', Check, () => api.ackResp(r.ackKey, 'accepted'), `Khoa nhận chủ trì ${scopeLabel(r.ackKey)}`])
   else if (r.lead && !r.focal && manage) next.push(['Chỉ định đầu mối', UserCheck, onResp])
   if (r.focal && can && status === 'ready') next.push(['Bắt đầu', Play, () => api.setWork(k, { status: 'doing' }, `Bắt đầu thực hiện ${lbl}`)])
-  const approve = canApproveWork(me, c, w) && status === 'review'
+  const step = status === 'review' ? workStep(state, c, w) : null
+  const pass = !!step && canPassWork(state, me, c, w)
+  if (pass) next.push(['Duyệt', Check, () => api.passWork(k, lbl), `Duyệt ở bước "${step.name}"`])
+  const instead = !!step && canStandInWork(state, me, c, w) // chỉ dùng khi người của bước vắng nên không làm nút chính
+  if (instead) next.push(['Duyệt thay', Check, () => standIn(step, () => api.passWork(k, lbl)), `Duyệt thay bước "${step.name}"`])
+  const approve = canApproveWork(state, me, c, w) && status === 'review'
   const grade = approve && gradesWork(state, me, code, cr.no) // chấm ở đầu dòng tiêu chí, chấm xong là duyệt
   if (approve && !grade) next.push(['Duyệt', Check, () => api.setWork(k, { status: 'approved' }, `Khoa duyệt bằng chứng ${lbl}`)])
-  if (approve) next.push(['Trả lại', Undo2, () => setModal({ mode: 'return', c })])
+  if (approve || pass) next.push(['Trả lại', Undo2, () => setModal({ mode: 'return', c })])
 
   const menu = []
   if (manage && active) menu.push(['Đặt hạn hoàn thành', CalendarClock, () => setModal({ mode: 'due', c })])
@@ -248,7 +264,7 @@ export function CritBar({ code, cr, r, openTasks = 0, onResp, onTask }) {
         <span className="grow" />
         <span className="work-actions">
           {next.map(([label, I, fn, title], i) => (
-            <button key={label} type="button" className={`btn sm ${i === 0 && !grade ? 'primary' : ''}`} onClick={fn} title={title}>
+            <button key={label} type="button" className={`btn sm ${i === 0 && !grade && !instead ? 'primary' : ''}`} onClick={fn} title={title}>
               <I size={13} /> {label}
             </button>
           ))}
@@ -261,6 +277,7 @@ export function CritBar({ code, cr, r, openTasks = 0, onResp, onTask }) {
           {personName(state, w.submittedBy)} đã nộp minh chứng. Xem ở phần dưới rồi bấm <b>Đạt</b> hoặc <b>Không đạt</b> ở đầu dòng: chấm xong là duyệt. Chưa đủ thì bấm Trả lại.
         </div>
       )}
+      <StepNote step={step} />
       <ReqNote req={r.req} />
       {w.direct && <div className="muted small">{DIRECT_NOTE}, không qua bước khoa duyệt.</div>}
       {['transfer', 'kept'].includes(r.ackStatus) && (
@@ -299,9 +316,9 @@ export function WorkLog({ code, no, a, prev = [] }) {
     ...(w.history || []).map((h) => ({
       at: h.at,
       by: h.by,
-      text: h.status === 'verified' ? 'Đã thẩm định (cách làm cũ)' : WORK[h.status]?.label || h.status,
+      text: h.name ? `${h.instead ? 'Đã duyệt thay' : 'Đã duyệt'} ở bước "${h.name}"` : h.status === 'verified' ? 'Đã thẩm định (cách làm cũ)' : WORK[h.status]?.label || h.status,
       note: h.note,
-      tone: h.status === 'returned' ? 'warn' : h.status === 'approved' ? 'good' : '',
+      tone: h.status === 'returned' ? 'warn' : h.status === 'approved' || h.name ? 'good' : '',
     })),
     ...(w.blocker ? [{ at: w.blocker.at, by: w.blocker.by, text: 'Báo vướng mắc', note: w.blocker.text, tone: 'warn' }] : []),
     ...(a?.updatedAt ? [{ at: a.updatedAt, by: a.updatedBy, text: 'Cập nhật đánh giá kỳ này', note: '' }] : []),

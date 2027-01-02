@@ -132,11 +132,11 @@ function Register({ query }) {
                     <StatusBadge status={t.status} overdue={isOverdue(t)} />
                   </button>
                 ))
-              if (fix === false) return <span className="small muted">Ban Giám đốc: chưa khắc phục kỳ này</span>
+              if (fix === false) return <span className="small muted">Quyết định: chưa khắc phục kỳ này</span>
               if (fix == null)
                 return (
                   <a href={`#/standards/${s.code}?tab=dossier`} className={`small ${isHighRisk(risk) ? 'tone-text-critical' : 'tone-text-warning-ink'}`}>
-                    Chờ thẩm định, Ban Giám đốc quyết định
+                    Chờ quyết định khắc phục
                   </a>
                 )
               return (

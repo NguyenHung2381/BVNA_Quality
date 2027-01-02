@@ -3,9 +3,10 @@ export const LISTS = ['people', 'units', 'rounds', 'milestones', 'tasks', 'suppo
 export const NEWEST_FIRST = ['tasks', 'support', 'documents', 'reports', 'metrics']
 // dossiers: hồ sơ tự đánh giá, mã "<kỳ>/<tiêu chuẩn>"
 // reminders: kết quả xử lý nhắc việc, mã do lib/remind.js sinh
+// settings: cấu hình dùng chung, hiện chỉ có 'config' (lib/config.js)
 // unitChecks: từng khoa tự đánh giá, mã "<kỳ>/<đơn vị>/<tiêu chuẩn>" (lib/unitCheck.js)
 // coop: phần khoa hỗ trợ làm trong kỳ, mã "<kỳ>/<đơn vị hỗ trợ>/<tiêu chuẩn>" (lib/coop.js)
-export const MAPS = ['overrides', 'resp', 'work', 'dossiers', 'reminders', 'unitChecks', 'coop']
+export const MAPS = ['overrides', 'resp', 'work', 'dossiers', 'reminders', 'unitChecks', 'coop', 'settings']
 export const COLLECTIONS = [...LISTS, ...MAPS, 'assessments']
 export const isList = (collection) => LISTS.includes(collection)
 

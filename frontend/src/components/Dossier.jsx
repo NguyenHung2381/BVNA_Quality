@@ -9,7 +9,7 @@ import { proofsOf } from '../lib/report'
 import { isBlind } from '../lib/coop'
 import { ProofList } from './Report'
 import { gapTask } from './TaskModal'
-import { FIX_DAYS } from '../lib/work'
+import { fixDays } from '../lib/work'
 import { Table } from './DataTable'
 import { DateInput, Field, Modal, NoteModal, Progress, ResultBadge, RiskBadge, Options, ModalFoot, flip, Select, need, pastDue } from './ui'
 
@@ -621,7 +621,7 @@ function FixModal({ code, onClose }) {
         </ModalFoot>
       }
     >
-      <p className="small">Đánh dấu tiêu chí cần khắc phục. Việc được giao cho người phụ trách đã đề xuất; chưa có thì giao đầu mối, rồi đến trưởng đơn vị đang chủ trì tiêu chí đó. Hạn lấy theo đề xuất; không có thì theo kế hoạch, riêng nguy cơ Cao, Rất cao hoặc kế hoạch đã qua thì trong {FIX_DAYS} ngày kể từ hôm nay. Việc đã giao trước đó vẫn giữ nguyên.</p>
+      <p className="small">Đánh dấu tiêu chí cần khắc phục. Việc được giao cho người phụ trách đã đề xuất; chưa có thì giao đầu mối, rồi đến trưởng đơn vị đang chủ trì tiêu chí đó. Hạn lấy theo đề xuất; không có thì theo kế hoạch, riêng nguy cơ Cao, Rất cao hoặc kế hoạch đã qua thì trong {fixDays(state)} ngày kể từ hôm nay. Việc đã giao trước đó vẫn giữ nguyên.</p>
       {allCrits(STD_BY_CODE[code], state.overrides)
         .filter((c) => nos.includes(c.no))
         .map((c) => {

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Check, Users, FileSpreadsheet, CalendarClock } from 'lucide-react'
-import { useStore, useMe, canViewAll, canManageScope, isUnitHead, unitName, personName, ROLES, assignmentOf } from '../store'
+import { useStore, useMe, canViewAll, canApproveWork, canManageScope, isUnitHead, unitName, personName, ROLES, assignmentOf } from '../store'
 import { STANDARDS, phaseOf, fold } from '../data/catalog'
 import { isUnsent, leadScopes, needsAck, networkOf, resolveResp, respAt, levelKey, critRespKey, scopeLabel, supportScopes } from '../lib/resp'
 import { critsOf, isOverdue, fmtDate } from '../lib/rules'
@@ -77,7 +77,7 @@ export default function UnitSpace({ query }) {
     .filter((t) => t.unitId === unit && !t.parentId && (isHeadTask(state, t) || childrenOf(state.tasks, t.id).length))
     .sort((a, b) => (a.status === 'done') - (b.status === 'done') || waiting.includes(b) - waiting.includes(a) || (a.due || '9').localeCompare(b.due || '9'))
   const todo = {
-    review: mine.filter((c) => c.status === 'review'),
+    review: mine.filter((c) => c.status === 'review' && canApproveWork(state, me, c, c.w)),
     inbox: supIn.filter((x) => x.status === 'sent'),
     blockers: mine.filter((c) => c.w.blocker && !workDone(c.status)),
     rejected: supOut.filter((x) => x.status === 'rejected' && !x.arbitrated),

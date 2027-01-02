@@ -3,8 +3,9 @@ import { lazy, Suspense, useRef, useState } from 'react'
 import { Upload, Link2, FileText, StickyNote, Plus, Pencil, ChevronUp, X, Paperclip, ExternalLink } from 'lucide-react'
 import { useStore, uid, personName } from '../store'
 import { docIssues, fmtDate, todayISO } from '../lib/rules'
-import { PROOF_KINDS, badLink, fileIdsOf, fmtSize, hasReport, proofTitle, richOf, safeUrl } from '../lib/report'
-import { MAX_FILE, deleteFiles, openFile, putFiles } from '../lib/files'
+import { configOf } from '../lib/config'
+import { PROOF_KINDS, badLink, fileAccept, fileHint, fileIdsOf, fmtSize, hasReport, proofTitle, richOf, safeUrl } from '../lib/report'
+import { deleteFiles, openFile, putFiles } from '../lib/files'
 import { ask, DateInput, Field, FileInput, flip, Select } from './ui'
 
 // bộ soạn thảo khá nặng nên chỉ tải khi mở báo cáo
@@ -30,6 +31,7 @@ export function useReportFiles(initial) {
 // onChange nhận hàm cập nhật (r) => r mới vì tệp tải lên xong sau
 export function ReportForm({ value: r, onChange, code, resultLabel = 'Kết quả đạt được', resultHint, proofLabel = 'Minh chứng', onNewDoc, files, onBusy, autoFocus }) {
   const { state } = useStore()
+  const { uploads } = configOf(state)
   const input = useRef()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -62,7 +64,7 @@ export function ReportForm({ value: r, onChange, code, resultLabel = 'Kết qu�
     setError('')
     setBusy(true)
     onBusy?.(true)
-    const failed = await putFiles(list, (fileId, f) => {
+    const failed = await putFiles(list, uploads, (fileId, f) => {
       files.added(fileId)
       addProof({ type: 'file', kind: f.type.startsWith('image/') ? 'Hình ảnh' : 'Văn bản', title: f.name.replace(/\.[^.]+$/, ''), fileId, name: f.name, size: f.size })
     })
@@ -149,9 +151,10 @@ export function ReportForm({ value: r, onChange, code, resultLabel = 'Kết qu�
             if (list.length && !busy) upload(list)
           }}
         >
-          <button type="button" className="rp-pick" disabled={busy} title={`Mỗi tệp tối đa ${fmtSize(MAX_FILE)}`} onClick={() => input.current.click()}>
+          <button type="button" className="rp-pick" disabled={busy} onClick={() => input.current.click()}>
             <Upload size={16} /> {busy ? 'Đang tải…' : 'Chọn hoặc kéo thả tệp, ảnh'}
           </button>
+          <span className="muted small">{fileHint(uploads)}</span>
           <div className="rp-alt">
             <button type="button" onClick={() => addProof({ type: 'link', url: '' }, true)}>
               <Link2 size={14} /> Đường dẫn
@@ -173,7 +176,7 @@ export function ReportForm({ value: r, onChange, code, resultLabel = 'Kết qu�
               <StickyNote size={14} /> Ghi mô tả
             </button>
           </div>
-          <FileInput ref={input} multiple aria-label="Tệp minh chứng" onFiles={upload} />
+          <FileInput ref={input} multiple accept={fileAccept(uploads)} aria-label="Tệp minh chứng" onFiles={upload} />
         </div>
         {error && <span className="small tone-text-critical">{error}</span>}
       </div>

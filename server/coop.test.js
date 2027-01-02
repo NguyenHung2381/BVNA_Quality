@@ -370,14 +370,14 @@ test('double: không bên nào thấy kết quả bên kia trước khi cả hai
 })
 
 test('tệp và văn bản trong phần hỗ trợ: người xem được tiêu chí mới mở được, không bị dọn', async () => {
-  const up = (name) => call.khth('POST', '/api/files', Buffer.from('noi dung'), { 'content-type': 'text/plain', 'x-file-name': name }).then((r) => r.body.id)
-  const fileId = await up('bienban.txt')
-  const stray = await up('thua.txt')
+  const up = (name) => call.khth('POST', '/api/files', Buffer.from('noi dung'), { 'x-file-name': name }).then((r) => r.body.id)
+  const fileId = await up('bienban.pdf')
+  const stray = await up('thua.pdf')
   await ok(save('khth', ['documents', 'dk', { id: 'dk', title: 'Quy trình KHTH', unitId: 'KHTH', createdBy: 'head-KHTH' }]))
   assert.ok(!(await view('hcqt')).documents.some((d) => d.id === 'dk'))
   const get = (who, id = fileId) => call[who]('GET', `/api/files/${id}`).then((r) => r.status)
   assert.equal(await get('hcqt'), 404)
-  await ok(save('khth', ['coop', COOP, items(given('head-KHTH', { report: report({ proofs: [{ id: 'p1', type: 'file', fileId, name: 'bienban.txt' }, { id: 'p2', type: 'doc', docId: 'dk' }] }) }))]))
+  await ok(save('khth', ['coop', COOP, items(given('head-KHTH', { report: report({ proofs: [{ id: 'p1', type: 'file', fileId, name: 'bienban.pdf' }, { id: 'p2', type: 'doc', docId: 'dk' }] }) }))]))
   const s = await view('hcqt')
   assert.ok(s.coop[COOP] && s.documents.some((d) => d.id === 'dk'))
   assert.deepEqual((await view('cntt')).coop, {})

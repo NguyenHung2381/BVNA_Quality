@@ -1,6 +1,7 @@
 // Hồ sơ tự đánh giá: mỗi tiêu chuẩn trong một kỳ có một hồ sơ, đơn vị gửi → thẩm định → trình duyệt → quyết định khắc phục → phê duyệt.
 // Giao diện và máy chủ (server/policy.js) dùng chung nên không import React ở đây.
 import { STANDARDS, STD_BY_CODE, critKey } from '../data/catalog.js'
+import { configOf } from './config.js'
 import { coopAuthors, coopBasis, coopMissing } from './coop.js'
 import { END, START, actorsOf, doersOf, flowOf, isActor, isDoer, isForward, isGo, linkOf, membersOf, stepOf } from './flow.js'
 import { assignmentOf, canManageAll, canManageScope, canReview, isLocked } from './perm.js'
@@ -57,7 +58,7 @@ export const hasParts = (d) => d?.status === 'partial' && Object.keys(d.parts).l
 export const scopeLocked = (state, code, round = state.activeRoundId) => isLocked(state, code, round) || hasParts(dossierOf(state, code, round))
 export const SCOPE_LOCKED = 'Hồ sơ đã gửi thẩm định nên giữ nguyên phạm vi áp dụng.'
 // Việc trong khoa chưa khép lại thì chưa gửi hồ sơ
-const UNIT_OPEN = { review: 'Minh chứng chờ trưởng khoa duyệt', returned: 'Đầu mối đang bổ sung theo yêu cầu trả lại' }
+const UNIT_OPEN = { review: 'Minh chứng chờ khoa duyệt', returned: 'Đầu mối đang bổ sung theo yêu cầu trả lại' }
 // helped: khoa hỗ trợ đã nộp phần của mình
 function critMissing(a, documents, w, helped) {
   if (!a?.result) return 'Chưa có kết quả'
@@ -105,7 +106,8 @@ export function passedSteps(history, cur) {
 }
 
 export const undecidedBlock = (state, code, round) => {
-  const n = undecided(state, code, round).length
+  // kỳ có quy trình riêng thì bước nào phải quyết định đã ghi ở sơ đồ
+  const n = flowOf(state, round) || configOf(state).fix ? undecided(state, code, round).length : 0
   return n ? `Còn ${n} tiêu chí Không đạt chờ Ban Giám đốc quyết định khắc phục` : null
 }
 
@@ -245,7 +247,7 @@ export function dossierActions(state, u, code, round = state.activeRoundId) {
   const boss = !author && u.role === 'leader' && d?.reviewerId !== u.id
   const can = {
     submit: canManageScope(u, assignmentOf(state, code).lead) && assignmentOf(state, code, round).applicable,
-    send: STEPS.send.from.includes(d?.status) && sendable(state, u, code, round).length > 0,
+    send: configOf(state).partial && STEPS.send.from.includes(d?.status) && sendable(state, u, code, round).length > 0,
     bounce: reviewer && hasParts(d),
     start: reviewer,
     return: d?.status === 'pending' ? boss : reviewer,

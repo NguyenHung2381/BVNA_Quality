@@ -1,14 +1,15 @@
 import { useRef, useState, useMemo } from 'react'
-import { Download, Upload, Database, RotateCcw, BookOpen } from 'lucide-react'
-import { useStore, useMe, canManageAll, actorName } from '../store'
+import { Download, Upload, Database, Eraser, BookOpen } from 'lucide-react'
+import { useStore, useMe, canManageAll, actorName, personName, ROLES } from '../store'
 import { backupBlob, readBackup } from '../lib/backup'
 import { download, downloadJSON, downloadExcel } from '../lib/export'
 import { RISK, SAMPLE_MIN, fmtDateTime } from '../lib/rules'
 import { fold } from '../data/catalog'
-import { exportFiles, hasOldData, oldBackup } from '../lib/files'
+import { clearFiles, exportFiles, hasOldData, oldBackup } from '../lib/files'
 import { fmtSize } from '../lib/report'
 import { call } from '../lib/sync'
 import { DOSSIER } from '../lib/dossier'
+import { configOf } from '../lib/config'
 import { HistoryTable, factText } from '../components/History'
 import Rounds from '../components/Rounds'
 import { Pager, Table, usePaging } from '../components/DataTable'
@@ -29,14 +30,14 @@ const STEPS = [
   ['submitted', 'Trưởng đơn vị chủ trì gửi khi mọi tiêu chí phải đánh giá đã có kết quả và căn cứ, không còn tiêu chí chờ trưởng khoa chấm, duyệt hoặc bị trả. Kết quả bị khóa.'],
   ['reviewing', 'Thẩm định viên đối chiếu từng tiêu chí.'],
   ['returned', 'Trả kèm mã tiêu chí và lý do, tiêu chí đó quay về đầu mối. Đơn vị sửa rồi gửi lại thành phiên bản mới.'],
-  ['pending', 'Đủ căn cứ, chờ Ban Chỉ đạo quyết định khắc phục từng tiêu chí Không đạt rồi phê duyệt.'],
-  ['approved', 'Ban Chỉ đạo ghi quyết định. Hồ sơ được tính vào kết quả kỳ.'],
+  ['pending', ''], // ghi theo Cấu hình chung
+  ['approved', 'Người duyệt bước cuối ghi quyết định. Hồ sơ được tính vào kết quả kỳ.'],
   ['closed', 'Kỳ đã chốt. Mở lại phải ghi lý do, quyết định.'],
 ]
 const DUTIES = [
   ['Duy trì đơn vị, nhân sự, tài khoản', 'Quản trị hệ thống; Phòng QLCL khi cần'],
   ['Lập, mở, chốt kỳ đánh giá, chọn mức và tỷ lệ cần đạt; phân công, tổng hợp', 'Phòng QLCL'],
-  ['Quyết định khắc phục, phê duyệt hồ sơ, ghi ý kiến chỉ đạo', 'Ban Chỉ đạo / Ban Giám đốc'],
+  ['Ghi ý kiến chỉ đạo', 'Ban Chỉ đạo / Ban Giám đốc'],
   ['Tự đánh giá, gửi hồ sơ', 'Đầu mối nộp minh chứng; trưởng đơn vị chủ trì chấm và gửi'],
   ['Xác định tiêu chuẩn, tiêu chí không áp dụng', 'Người có quyền phân công, ghi ở Bộ tiêu chí'],
   ['Thẩm định hồ sơ', 'Phòng QLCL hoặc người được phân công, không phải người chấm hoặc gửi'],
@@ -108,6 +109,9 @@ export default function System() {
   const file = useRef()
   const [busy, setBusy] = useState(false)
 
+  const config = configOf(state)
+  const whoOf = (s) => [...s.roles.map((r) => ROLES[r].label), ...s.people.map((id) => personName(state, id))].join(', ')
+
   const backup = async () => {
     const docFiles = state.documents.flatMap((d) => [d, ...(d.versions || [])].map((v) => v.file).filter(Boolean))
     const sampleFiles = Object.values(state.assessments).flatMap((r) => Object.values(r).flatMap((a) => (a.samples || []).flatMap((s) => s.files || [])))
@@ -118,6 +122,7 @@ export default function System() {
     const { files, missing } = await exportFiles(refs)
     if (missing.length && !(await ask('Sao lưu thiếu tệp', `Không đọc được ${missing.length} trong ${refs.length} tệp minh chứng: ${missing.slice(0, 10).join('; ')}${missing.length > 10 ? ` và ${missing.length - 10} tệp khác` : ''}. Vẫn sao lưu dữ liệu và ${files.length} tệp còn lại?`, { yes: 'Vẫn sao lưu' }))) return
     download(`TCCS-saoluu-${stamp()}.json`, backupBlob({ ...state, activity: await fetchLog() }, files))
+    return true
   }
   const run = async (fn, failed = 'Không thực hiện được') => {
     setBusy(true)
@@ -179,20 +184,24 @@ export default function System() {
               </p>
             )}
           </section>
-          {admin && (
+          {admin && !state.rounds.some((r) => r.status === 'closed') && (
             <section className="card">
               <h3>
-                <RotateCcw size={18} /> Dữ liệu minh họa / làm lại
+                <Eraser size={18} /> Xóa dữ liệu chạy thử
               </h3>
-              <p className="small">Nạp dữ liệu minh họa để tập huấn, hoặc xóa toàn bộ để bắt đầu lại. Nên sao lưu trước khi thực hiện.</p>
-              <div className="row-gap wrap">
-                <button className="btn" onClick={async () => (await ask('Nạp dữ liệu minh họa', 'Thay TOÀN BỘ dữ liệu của mọi người dùng bằng dữ liệu minh họa? Nhân sự đã thêm và tài khoản của họ sẽ mất.', { danger: true })) && run(api.loadDemo)}>
-                  Nạp dữ liệu minh họa
-                </button>
-                <button className="btn danger" onClick={async () => (await ask('Xóa toàn bộ dữ liệu', 'Xóa TOÀN BỘ kết quả đánh giá, công việc, văn bản, tệp minh chứng, nhân sự đã thêm và tài khoản của họ? Không thể hoàn tác nếu chưa sao lưu.', { danger: true })) && run(api.reset)}>
-                  Xóa toàn bộ dữ liệu
-                </button>
-              </div>
+              <p className="small">
+                Dùng một lần trước khi chạy thật. Xóa kết quả chấm, minh chứng, hồ sơ, công việc, văn bản, số liệu, báo cáo và nhật ký. Giữ nhân sự, tài khoản, đơn vị, phân công, bộ tiêu chí, kỳ đánh giá, quy trình, lộ trình, cấu hình chung. Trình duyệt tải bản sao lưu về trước. Mục này ẩn khi đã có kỳ được chốt.
+              </p>
+              <button
+                className="btn danger"
+                disabled={busy}
+                onClick={async () =>
+                  (await ask('Xóa dữ liệu chạy thử', 'Xóa mọi kết quả chấm, minh chứng, hồ sơ, công việc, văn bản, số liệu, báo cáo và nhật ký của MỌI người dùng? Chỉ lấy lại được từ bản sao lưu.', { danger: true })) &&
+                  run(async () => (await backup()) && api.clearTrial().then(clearFiles))
+                }
+              >
+                Sao lưu rồi xóa
+              </button>
             </section>
           )}
         </div>
@@ -241,11 +250,11 @@ export default function System() {
           <section className="card">
             <h3>Các bước của hồ sơ tự đánh giá</h3>
             <p className="muted small">Dùng cho kỳ không vẽ quy trình riêng.</p>
-            <Table className="compact" rows={STEPS} rowKey={([k]) => k} cols={[{ className: 'nowrap', cell: ([k]) => <span className={`badge ${DOSSIER[k].cls}`}>{DOSSIER[k].label}</span> }, { cell: ([, text]) => text }]} />
+            <Table className="compact" rows={STEPS.filter(([k]) => config.partial || k !== 'partial')} rowKey={([k]) => k} cols={[{ className: 'nowrap', cell: ([k]) => <span className={`badge ${DOSSIER[k].cls}`}>{DOSSIER[k].label}</span> }, { cell: ([, text]) => text }]} />
           </section>
           <section className="card">
             <h3>Ai làm bước nào</h3>
-            <Table className="compact" rows={DUTIES} rowKey={([what]) => what} cols={[{ cell: ([what]) => what }, { cell: ([, who]) => who }]} />
+            <Table className="compact" rows={[...DUTIES, ...config.workSteps.map((s) => [`Duyệt minh chứng trong khoa, bước "${s.name}"`, whoOf(s)]), ...config.taskSteps.map((s) => [`Duyệt công việc trong khoa, bước "${s.name}"`, whoOf(s)])]} rowKey={([what]) => what} cols={[{ cell: ([what]) => what }, { cell: ([, who]) => who }]} />
             <p className="muted small">Thẩm quyền này theo tài liệu thiết kế, Ban Chỉ đạo cần xác nhận trong quy chế vận hành.</p>
           </section>
         </div>

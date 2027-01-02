@@ -9,6 +9,7 @@ import { Table } from '../components/DataTable'
 import { Stat, ResultBar, QualityBadge, ScopeFilter, Tabs, go, Progress, PageHead } from '../components/ui'
 import { allWork, funnel, leadStats, unitRanking, escalations } from '../lib/work'
 import { leadScopes, respProgress } from '../lib/resp'
+import { configOf } from '../lib/config'
 import { canOpen } from '../lib/view'
 import { FunnelChart } from './Progress'
 
@@ -66,7 +67,7 @@ export default function Dashboard() {
 
   // [số lượng, màu, nội dung, ghi chú, trang xử lý]; mục bằng 0 hoặc không có quyền mở thì ẩn
   const todo = [
-    [esc.filter((e) => e.level >= 2).length, 'critical', 'việc đã báo vượt cấp', 'Quá hạn trên 7 ngày, báo vướng mắc hoặc khoa chưa nhận phân công', link('/progress', { tab: 'esc', lv: 2 })],
+    [esc.filter((e) => e.level >= 2).length, 'critical', 'việc đã báo vượt cấp', `Quá hạn trên ${configOf(state).days.escAdmin} ngày, báo vướng mắc hoặc khoa chưa nhận phân công`, link('/progress', { tab: 'esc', lv: 2 })],
     [W.filter((c) => c.applicable && c.level <= target && c.a.result === 'khongdat' && isHighRisk(riskOf(c.a.freq, c.a.impact))).length, 'critical', 'tiêu chí Không đạt có nguy cơ Cao / Rất cao', 'Cần quyết định khắc phục', link('/risks', { high: target })],
     [assigning ? 0 : p1.filter((s) => belowStandard(H.per[s.code].quality)).length, 'warning-ink', 'tiêu chuẩn Ưu tiên 1 chưa đạt Mức Tiêu chuẩn', `An toàn người bệnh, hạn văn bản Mức 1: ${fmtDate(phaseDue(state, 1))}`, link('/standards', { priority: 1, quality: 'below' })],
     [lacking('scope', 'lead', 'leader', 'sent'), 'warning-ink', 'tiêu chuẩn chưa giao xong', 'Thiếu phạm vi, đơn vị chủ trì, lãnh đạo chỉ đạo hoặc chưa gửi khoa', link('/assign', { gap: 'todo' })],

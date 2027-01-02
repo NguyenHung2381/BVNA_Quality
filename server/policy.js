@@ -4,10 +4,12 @@ import { STD_BY_CODE } from '../frontend/src/data/catalog.js'
 import {
   canApproveCrit, canAssess, canAssessCrit, canAssignTo, canCancelSupport, canCloseTask, canConfirmEffect, canDelegate, canDeleteDoc, canEditTask, canFinishSupport, canHandleSupport,
   PERMS, canGrant, isOrdered, isUnitHead, canManageAll, canManageNetwork, canManageOrg, canManagePerson, canManageScope, canRequestSupport, canReview, canSetLead, canWorkCrit, effectBlock, isLocked,
+  canPassTask, canPassWork, canStandInTask, canStandInWork, reviewsTask, stepBlock, taskStep, workStep,
 } from '../frontend/src/lib/perm.js'
 import { isList, splitAssessment } from '../frontend/src/lib/records.js'
 import { critRespKey, isUnsent, leaderOf, leadersOf, levelKey, parseKey, respAt as resolve } from '../frontend/src/lib/resp.js'
 import { frozenRounds, nextNo } from '../frontend/src/lib/criteria.js'
+import { configBlock, configOf } from '../frontend/src/lib/config.js'
 import { canAgree, canCoop, canDecide, isCheckLocked, isPaired, isResultLocked, PAIRED_NOTE } from '../frontend/src/lib/coop.js'
 import { actionOf, applyDossier, dossierActions, dossierBlock, isReturn, roundBlock, scopeLocked } from '../frontend/src/lib/dossier.js'
 import { flowIssues, flowOf, linkOf, swapBlock } from '../frontend/src/lib/flow.js'
@@ -76,6 +78,11 @@ function taskAllowed(state, u, old, next) {
   // đơn vị gửi hủy yêu cầu hỗ trợ: đóng việc đã giao, không đụng kết quả người làm đã ghi
   if (dropping && support.status === 'accepted' && next.status === 'done' && only(f, ['status', 'progress', 'doneAt', 'updatedAt', 'comments']) && appended(old.comments, next.comments, u)) return true
   if (only(f, ['comments'])) return true // checkTask đã xét
+  // người duyệt bước trong khoa: cho qua bước (checkPassed) hoặc trả lại làm tiếp
+  if (canPassTask(state, u, old) && appended(old.history, next.history, u)) {
+    if (only(f, ['passed', 'history', 'updatedAt'])) return true
+    if (next.status === 'doing' && only(f, ['status', 'returned', 'comments', 'history', 'progress', 'remind', 'updatedAt']) && appended(old.comments, next.comments, u)) return true
+  }
   if (f.includes('trackerId')) {
     if (![old, ...up].some((t) => canDelegate(state, u, t))) return false
     f = f.filter((k) => k !== 'trackerId')
@@ -89,7 +96,7 @@ function taskAllowed(state, u, old, next) {
     return only(f, PROGRESS) && (!finishing || (!!support && canFinishSupport(u, support))) && isDeepStrictEqual(fixedSteps(old), fixedSteps(next))
   }
   // cập nhật việc con kéo theo tiến độ, trạng thái của nhiệm vụ cấp trên
-  return only(f, ['progress', 'status', 'updatedAt']) && (!f.includes('status') || next.status === 'doing') && descendantsOf(state.tasks, old.id).some((t) => canEditTask(u, t))
+  return only(f, ['progress', 'status', 'updatedAt']) && (!f.includes('status') || next.status === 'doing') && descendantsOf(state.tasks, old.id).some((t) => canEditTask(u, t) || reviewsTask(state, u, t))
 }
 
 function supportAllowed(state, u, old, next) {
@@ -121,6 +128,8 @@ function workAllowed(state, u, old, next, key) {
   // thẩm định viên trả hồ sơ: tiêu chí cần bổ sung quay về đầu mối
   if (next.status === 'returned' && !next.direct && only(f, ['status', 'note', 'history', 'updatedAt', 'updatedBy', 'direct']) && appended(old?.history, next.history, u) && state.rounds.some((x) => dossierActions(state, u, parseKey(key).code, x.id).some((a) => isReturn(state, a, x.id)))) return true
   if (only(f, ['blocker', 'updatedAt', 'updatedBy']) && !next.blocker && old?.blocker?.by === u.id) return true
+  // người duyệt bước trong khoa: cho qua bước (checkPassed) hoặc trả lại đầu mối
+  if (canPassWork(state, u, r, old) && appended(old.history, next.history, u) && only(f, next.status === 'returned' ? ['status', 'note', 'history', 'updatedAt', 'updatedBy'] : ['passed', 'history', 'updatedAt', 'updatedBy'])) return true
   if (!canWorkCrit(u, r)) return false
   const approver = canApproveCrit(u, r)
   const [from, to] = [old?.status === 'verified' ? 'approved' : old?.status, next.status === 'verified' ? 'approved' : next.status]
@@ -173,6 +182,7 @@ const RULES = {
   reports: () => false,
   units: (state, u, old, next, id) => !!old && !!next && only(changedFields(old, next), ['network']) && canManageNetwork(u, id),
   rounds: () => false,
+  settings: () => false,
   milestones: () => false,
 }
 
@@ -237,6 +247,22 @@ function checkAssessment(state, u, round, key, old, next) {
   if (block) bad(`${key}: ${block.text}`)
 }
 
+// Bước trong khoa đã qua (passed): chỉ thêm đúng bước đang chờ, do người của bước đó hoặc trưởng khoa duyệt thay (standIn) và ghi rõ; nộp lại thì đi từ đầu. step: bước đang chờ của old
+function checkPassed(u, old, next, step, standIn) {
+  const [a, b] = [old?.passed || [], next.passed || []]
+  // bỏ kết quả đã chấm: minh chứng đã duyệt quay lại chờ trưởng khoa, không phải nộp lại
+  const reopened = ['approved', 'verified'].includes(old?.status) && isDeepStrictEqual(a, b)
+  if (next.status === 'review' && old?.status !== 'review') return b.length && !reopened && bad('Nộp lại thì phải qua lại các bước duyệt trong khoa')
+  if (next.status === 'review' && a.length && changedFields(old, next).some((k) => k === 'evidence' || k === 'report')) bad('Kết quả đã qua một bước duyệt trong khoa nên không sửa được. Trả lại rồi mới sửa.')
+  if (isDeepStrictEqual(a, b)) return
+  if (old?.status !== 'review' || next.status !== 'review' || !step || !isDeepStrictEqual(b, [...a, step.id])) bad('Bước duyệt trong khoa không đúng thứ tự')
+  const own = step.who.some((p) => p.id === u.id)
+  if (!own && !standIn) deny(`Bạn không duyệt được ở bước "${step.name}"`)
+  const line = appended(old.history, next.history, u)
+  if (!own && !(line?.instead && line.name === step.name)) bad('Duyệt thay thì phải ghi rõ trong lịch sử')
+  if (own && line?.instead) bad('Người của bước này không phải duyệt thay')
+}
+
 // Khoa nhận rồi mới được làm; người nộp không tự duyệt, trừ trưởng đơn vị trực tiếp làm (direct). Áp dụng cho cả Phòng QLCL, Ban Giám đốc
 function checkWork(state, u, key, old, next) {
   if (!next) return
@@ -244,9 +270,12 @@ function checkWork(state, u, key, old, next) {
   const r = resolve(state, key)
   const approving = next.status === 'approved' && !['approved', 'verified'].includes(old?.status)
   const doing = (f.includes('status') && next.status !== 'returned') || f.includes('evidence') || f.includes('report')
+  const step = workStep(state, r, old)
+  checkPassed(u, old, next, step, canStandInWork(state, u, r, old))
   if (doing && r.ackStatus !== 'accepted') deny('Khoa chủ trì chưa nhận phân công tiêu chí này nên chưa làm được')
   if (!approving) return f.includes('direct') && next.direct && bad('Đánh dấu trưởng khoa trực tiếp thực hiện không hợp lệ')
   if (next.approvedBy !== u.id) bad('Người duyệt không đúng')
+  if (step) bad(`Kết quả đang chờ bước "${step.name}" trong khoa`)
   const self = next.submittedBy === u.id
   if (self && !isUnitHead(u, r)) deny('Người nộp không tự duyệt kết quả của mình')
   if (self !== !!next.direct) bad('Trưởng khoa tự làm thì phải ghi rõ trưởng khoa trực tiếp thực hiện')
@@ -502,9 +531,15 @@ function checkTask(state, u, old, next) {
   if (old?.capa && !next.capa) bad('Việc khắc phục không bỏ được phần nguyên nhân, kết quả đo')
   if ((f.includes('start') || f.includes('due')) && next.start && next.due && next.start > next.due) bad('Ngày bắt đầu phải trước hoặc trùng hạn hoàn thành')
   if (old && (f.includes('status') || (next.status === 'review' && f.includes('report')))) {
-    const block = submitBlock(state.tasks, next, next.status)
+    const block = submitBlock(state.tasks, next, next.status) || (f.includes('status') && stepBlock(state, old, next.status))
     if (block) bad(block)
   }
+}
+
+function checkConfig(state, id, next) {
+  if (id !== 'config' || !next) bad('Cấu hình không hợp lệ')
+  const block = configBlock(state, next)
+  if (block) bad(block)
 }
 
 function checkPerson(state, u, id, old, next) {
@@ -514,6 +549,9 @@ function checkPerson(state, u, id, old, next) {
   // chỉ xét phần vừa sửa: thông tin sai dạng có từ trước không cản sửa chỗ khác
   const contact = next && contactBlock({ phone: next.phone !== old?.phone && next.phone, email: next.email !== old?.email && next.email })
   if (contact) bad(contact)
+  const config = configOf(state)
+  const step = !next && [...config.workSteps, ...config.taskSteps].find((s) => s.people.includes(id))
+  if (step) bad(`Người này đang duyệt ở bước "${step.name}". Hãy đổi người ở Cấu hình chung trước khi xóa.`)
   // giao diện chỉ thấy việc người dùng được xem nên phải chặn ở đây
   if (!next && state.tasks.some((t) => t.status !== 'done' && (t.assigneeId === id || t.trackerId === id))) bad('Người này còn công việc đang mở. Hãy chuyển giao trước khi xóa.')
 }
@@ -535,6 +573,7 @@ export function check(state, u, { collection, id, data: next }, old) {
   if (shape) bad(shape)
   if (collection === 'assessments') checkAssessment(state, u, round, key, old, next)
   if (collection === 'dossiers') checkDossier(state, u, id, old, next)
+  if (collection === 'settings') checkConfig(state, id, next)
   if (collection === 'rounds') checkRound(state, u, old, next)
   if (collection === 'reports') checkReport(state, u, old, next)
   if (collection === 'tasks') checkTask(state, u, old, next)
@@ -564,6 +603,7 @@ export function check(state, u, { collection, id, data: next }, old) {
   // việc cha phải có sẵn và không đổi được sau khi giao, nhờ vậy cây công việc không bao giờ thành vòng lặp
   if (collection === 'tasks' && next && (old ? (old.parentId || null) !== (next.parentId || null) : next.parentId && (next.parentId === id || !state.tasks.some((t) => t.id === next.parentId))))
     throw new HttpError(400, 'Nhiệm vụ cấp trên không hợp lệ')
+  if (collection === 'tasks' && next) checkPassed(u, old, next, old && taskStep(state, old), !!old && canStandInTask(state, u, old))
   const full = FULL[collection] ? FULL[collection](u, old, next) : canManageAll(u)
   if (!full && !(canReview(u) && REVIEW[collection]?.(state, u, old, next)) && !RULES[collection](state, u, old, next, id)) throw new HttpError(403, `Bạn không có quyền thay đổi ${collection}/${id}`)
   if (next && ['resp', 'overrides'].includes(collection)) checkAssigned(state, collection, id, old, next)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Plus, FileSpreadsheet, CalendarClock, MessageSquare, CheckSquare, LayoutGrid, List, Users } from 'lucide-react'
-import { useStore, useMe, canEditTask, canCloseTask, unitName, personName, canManageAll } from '../store'
+import { useStore, useMe, canEditTask, canCloseTask, stepBlock, unitName, personName, canManageAll } from '../store'
 import { TASK_STATUS, TASK_PRIORITY, isOverdue, fmtDate, daysLeft, pct, todayISO } from '../lib/rules'
 import { fold } from '../data/catalog'
 import { childrenOf, submitBlock, countedSteps, flowStats } from '../lib/taskflow'
@@ -52,7 +52,7 @@ export default function Tasks({ query }) {
     if (!t || t.status === status) return
     if (!canEditTask(me, t)) return say('Bạn không có quyền cập nhật công việc này.')
     if (status === 'done' && !canCloseTask(me, t)) return say('Chỉ người giao việc / trưởng đơn vị / Phòng QLCL được nghiệm thu "Hoàn thành", người làm không tự nghiệm thu. Hãy chuyển sang "Chờ nghiệm thu".')
-    const block = submitBlock(state.tasks, t, status)
+    const block = submitBlock(state.tasks, t, status) || stepBlock(state, t, status)
     if (block) return say(block)
     api.setTaskStatus(t.id, status)
   }

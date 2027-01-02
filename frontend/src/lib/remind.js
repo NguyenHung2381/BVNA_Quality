@@ -1,6 +1,7 @@
 // Danh sách nhắc việc: mỗi sự kiện có người nhận, hạn và kết quả xử lý. Giao diện và máy chủ (server/policy.js) dùng chung.
 // Danh sách tính từ dữ liệu gốc nên việc đã xong tự mất. Mã sự kiện gồm cả hạn (hoặc lần trả): dời hạn hay trả lại lần nữa thì nhắc lại.
 import { STANDARDS } from '../data/catalog.js'
+import { configOf } from './config.js'
 import { dossierOf, waitingOn } from './dossier.js'
 import { stepOf } from './flow.js'
 import { assignmentOf, canManageAll } from './perm.js'
@@ -9,14 +10,14 @@ import { daysLeft } from './rules.js'
 import { checkRows, checkStats } from './unitCheck.js'
 
 export const REMIND_KIND = { milestone: 'Mốc kế hoạch', assign: 'Phân công', check: 'Khoa tự đánh giá', dossier: 'Hồ sơ', task: 'Công việc', support: 'Hỗ trợ', doc: 'Văn bản' }
-// Nhắc trước hạn bao nhiêu ngày
-const AHEAD = { milestone: 30, round: 14, review: 3, task: 7, support: 7, doc: 30, ack: 1 }
 
 // Yêu cầu hỗ trợ đã tạo công việc cho người được cử thì công việc đó nhắc rồi, không nhắc hai lần
 export const taskReminds = (state, q) => state.tasks.some((t) => t.supportId === q.id && t.due && ['todo', 'doing'].includes(t.status))
 
 // Nhắc việc về hồ sơ có round, codes: kỳ và các tiêu chuẩn chậm, báo cáo dùng để lọc và đếm hồ sơ
 export function remindersOf(state) {
+  // nhắc trước hạn bao nhiêu ngày; hạn nhận phân công chỉ có vài ngày nên luôn nhắc trước 1 ngày
+  const AHEAD = { ...configOf(state).days, ack: 1 }
   const out = []
   const push = (key, kind, title, { person, people, unit, unsent, round, codes }, due, to) => out.push({ key, unsent, round, codes, kind, title, person, people, unit, due, days: daysLeft(due), to, handled: state.reminders?.[key] })
   const near = (due, ahead) => !!due && daysLeft(due) <= ahead

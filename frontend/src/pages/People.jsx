@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { KeyRound, KeySquare, Plus, Pencil, Trash2, UserCog } from 'lucide-react'
+import { KeyRound, KeySquare, Plus, Pencil, Trash2, UserCog, UserX } from 'lucide-react'
 import { useStore, useMe, ROLES, PERMS, canManageOrg, canManagePerson, personName, saveBlock, unitName } from '../store'
 import { STANDARDS, fold } from '../data/catalog'
 import { leaderOf, networkOf, parseKey } from '../lib/resp'
@@ -83,6 +83,17 @@ export default function People() {
 
   // giống RULES.people ở server/policy.js: trưởng đơn vị sửa thông tin của mình, tổ trưởng và thành viên trong đơn vị
   const canEdit = (p) => canManagePerson(me, p) || (me.role === 'manager' && me.unitId === p.unitId && (p.id === me.id || ['teamlead', 'member'].includes(p.role)))
+  const revoke = async (p) => {
+    const note = p.role === 'manager' ? ' Nếu người này thôi làm trưởng đơn vị thì đổi cả vai trò, để không bị cấp lại khi cấp tài khoản trưởng đơn vị.' : ''
+    if (!(await ask('Thu hồi tài khoản', `Thu hồi tài khoản "${usernames[p.id]}" của ${p.name}? Người này bị đăng xuất ngay và không vào được nữa. Kết quả, lịch sử của họ giữ nguyên.${note}`, { danger: true }))) return
+    try {
+      await call('DELETE', `/accounts/${encodeURIComponent(p.id)}`)
+    } catch (e) {
+      say(`Chưa thu hồi được: ${e.message}`)
+    }
+    loadAccounts()
+  }
+
   const placeholders = state.people.filter((p) => p.placeholder).length
 
   return (
@@ -173,9 +184,14 @@ export default function People() {
               canEdit(p) && (
                 <>
                   {canManagePerson(me, p) && p.id !== me.id && usernames?.[p.id] && (
-                    <button className="icon-btn subtle" onClick={() => setAccount(p)} title="Đặt lại tài khoản" aria-label={`Tài khoản của ${p.name}`}>
-                      <KeyRound size={14} />
-                    </button>
+                    <>
+                      <button className="icon-btn subtle" onClick={() => setAccount(p)} title="Đặt lại tài khoản" aria-label={`Tài khoản của ${p.name}`}>
+                        <KeyRound size={14} />
+                      </button>
+                      <button className="icon-btn subtle" onClick={() => revoke(p)} title="Thu hồi tài khoản" aria-label={`Thu hồi tài khoản của ${p.name}`}>
+                        <UserX size={14} />
+                      </button>
+                    </>
                   )}
                   <button className="icon-btn subtle" onClick={() => setEdit(p)} aria-label={`Sửa ${p.name}`}>
                     <Pencil size={14} />

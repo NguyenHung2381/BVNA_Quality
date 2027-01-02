@@ -1,7 +1,11 @@
 name: bvna-quality
+x-logging: &logging # không giới hạn thì nhật ký đầy dần ổ đĩa
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
 services:
   web:
     build: ./frontend
+    logging: *logging
     depends_on: [api]
     ports:
       - "${FRONTEND_BIND:-8083}:8080" # đổi bằng .env cạnh tệp này, tên biến như RMS
@@ -15,6 +19,7 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
+    logging: *logging
     env_file: server/.env
     environment:
       PORT: "3002" # khớp proxy trong frontend/nginx.conf

@@ -13,7 +13,7 @@ import { Empty } from './ui'
 
 const KIND = {
   people: 'Nhân sự', units: 'Đơn vị', rounds: 'Kỳ đánh giá', milestones: 'Mốc kế hoạch', tasks: 'Công việc', support: 'Hỗ trợ', documents: 'Văn bản', overrides: 'Phân công tiêu chuẩn',
-  resp: 'Phân công', work: 'Tiến độ', metrics: 'Số liệu', reports: 'Báo cáo', dossiers: 'Hồ sơ', assessments: 'Tiêu chí', reminders: 'Nhắc việc', unitChecks: 'Khoa tự đánh giá', coop: 'Phần khoa hỗ trợ',
+  resp: 'Phân công', work: 'Tiến độ', metrics: 'Số liệu', reports: 'Báo cáo', dossiers: 'Hồ sơ', assessments: 'Tiêu chí', reminders: 'Nhắc việc', unitChecks: 'Khoa tự đánh giá', coop: 'Phần khoa hỗ trợ', settings: 'Cấu hình chung',
 }
 const FIELD = {
   flow: 'Quy trình xét duyệt', step: 'Bước xét duyệt', result: 'Kết quả', method: 'Phương pháp', evidence: 'Căn cứ', gap: 'Khoảng trống', solution: 'Giải pháp', freq: 'Tần suất', impact: 'Hậu quả', ownerId: 'Phụ trách', due: 'Thời hạn', docIds: 'Minh chứng kèm theo',
@@ -23,6 +23,8 @@ const FIELD = {
   votes: 'Ý kiến ở bước xét duyệt', ok: 'Đồng ý', rules: 'Quy tắc làm chung', decided: 'Phòng QLCL quyết định kết quả', agree: 'Xác nhận kết quả', report: 'Báo cáo', work: 'Việc đã làm', issues: 'Khó khăn, đề xuất', finishedAt: 'Ngày hoàn thành thực tế', proofs: 'Minh chứng', doneAt: 'Ngày nộp',
   phone: 'Điện thoại', email: 'Email', login: 'Tên đăng nhập', leadId: 'Thuộc tổ của', perms: 'Quyền riêng', placeholder: 'Tên mặc định', type: 'Loại', ...Object.fromEntries(Object.entries(PERMS).map(([k, p]) => [k, p.label])),
   createdBy: 'Người tạo', approvedBy: 'Người duyệt', approvedAt: 'Ngày duyệt', acceptedAt: 'Ngày nhận', confirmed: 'Xác nhận', trackerId: 'Người theo dõi', collaborators: 'Người phối hợp', parentId: 'Nhiệm vụ cấp trên', standardCode: 'Tiêu chuẩn', description: 'Mô tả', checklist: 'Nhiệm vụ cụ thể',
+  workSteps: 'Bước duyệt minh chứng trong khoa', taskSteps: 'Bước duyệt công việc trong khoa', passed: 'Bước trong khoa đã qua', instead: 'Duyệt thay', roles: 'Vai trò', partial: 'Gửi trước từng tiêu chí', days: 'Thời hạn, nhắc việc (ngày)', uploads: 'Tệp tải lên', types: 'Loại tệp', max: 'Dung lượng tối đa (MB)',
+  fix: 'Khắc phục', escAdmin: 'Báo Phòng QLCL', escLeader: 'Báo lãnh đạo', round: 'Kỳ', review: 'Thẩm định', task: 'Công việc', doc: 'Văn bản',
   goal: 'Kết quả cần có', done: 'Đã xong', blocker: 'Vướng mắc', fromUnit: 'Khoa yêu cầu', toUnit: 'Khoa hỗ trợ', nos: 'Tiêu chí', content: 'Nội dung', reason: 'Lý do', arbitrated: 'Phòng QLCL phân xử', period: 'Kỳ số liệu', measure: 'Đơn vị tính', label: 'Thời gian', owner: 'Đơn vị thực hiện', kind: 'Loại',
 }
 // Mã lưu trong dữ liệu đổi thành chữ, theo trường; trạng thái tùy loại mục

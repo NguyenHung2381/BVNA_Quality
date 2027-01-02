@@ -36,6 +36,7 @@ export function initialState() {
     reminders: {},
     unitChecks: {},
     coop: {},
+    settings: {},
     reports: [],
     metrics: [],
     milestones: DEFAULT_MILESTONES.map((m) => ({ ...m, status: 'todo', note: '' })),

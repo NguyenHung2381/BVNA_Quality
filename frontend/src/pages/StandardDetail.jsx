@@ -15,14 +15,15 @@ import { RESP_MISSING, leaderOf, leadersOf, respOf, respProgress, resolveResp, l
 import { exportSelfAssessment } from './Reports'
 import { DocModal, newDoc, DOC_STATUS } from './Documents'
 import { WorkBadge, CritBar, WorkLog, SupportRow, SupportModal } from '../components/Work'
-import { FIX_DAYS, assignBlock, fixDue, fixOwner, stdDue, workStatus, workDue, workDone } from '../lib/work'
+import { FIX_DAYS, assignBlock, fixDays, fixDue, fixOwner, stdDue, workStatus, workDue, workDone } from '../lib/work'
 import { HistoryTable } from '../components/History'
 import { CritReport, canReport } from '../components/CritModal'
 import CoopBlock from '../components/Coop'
 import { PAIRED_NOTE, isPaired } from '../lib/coop'
 import { ProofName, ReportView } from '../components/Report'
-import { fmtSize, hasReport, normReport } from '../lib/report'
-import { MAX_FILE, deleteFiles, openFile, putFiles } from '../lib/files'
+import { configOf } from '../lib/config'
+import { fileAccept, fileHint, fmtSize, hasReport, normReport } from '../lib/report'
+import { deleteFiles, openFile, putFiles } from '../lib/files'
 
 export default function StandardDetail({ code, query }) {
   const { state, api } = useStore()
@@ -66,7 +67,7 @@ export default function StandardDetail({ code, query }) {
   const scoringRounds = state.rounds.filter((r) => r.kind !== 'assign')
   const prevRounds = scoringRounds.filter((r) => r.id !== state.activeRoundId)
 
-  // chỉ tạo việc cho tiêu chí Ban Giám đốc đã quyết định khắc phục, do khoa đang chủ trì tiêu chí đó hoặc Phòng QLCL giao
+  // chỉ tạo việc cho tiêu chí đã có quyết định khắc phục, do khoa đang chủ trì tiêu chí đó hoặc Phòng QLCL giao
   const fixes = dossierOf(state, code)?.fixes || {}
   const failedNoTask = withoutTask(state, code, failedOf(state, code).filter((no) => fixes[no] && canManageScope(me, respOf(state, code, no).lead)))
   const createGapTasks = () => api.addTasks(failedNoTask.map((no) => gapTask(state, me, code, no)))
@@ -142,7 +143,7 @@ export default function StandardDetail({ code, query }) {
             <>
               {failedNoTask.length > 0 && (
                 <div className="banner warn inline">
-                  <AlertTriangle size={16} /> {failedNoTask.length} tiêu chí Ban Giám đốc quyết định khắc phục chưa có công việc.
+                  <AlertTriangle size={16} /> {failedNoTask.length} tiêu chí đã quyết định khắc phục nhưng chưa có công việc.
                   <button className="btn sm" onClick={createGapTasks}>
                     <Wand2 size={14} /> Tạo {failedNoTask.length} công việc khắc phục
                   </button>
@@ -181,7 +182,7 @@ export default function StandardDetail({ code, query }) {
                 </div>
               )}
               {editable && (
-                <div className="muted small pad-y">Kết quả tự lưu khi nhập. Tiêu chí Không đạt chỉ cần ghi khoảng trống và mức nguy cơ; Ban Giám đốc quyết định khắc phục sau khi thẩm định xong.</div>
+                <div className="muted small pad-y">Kết quả tự lưu khi nhập. Tiêu chí Không đạt chỉ cần ghi khoảng trống và mức nguy cơ; người phê duyệt quyết định khắc phục sau.</div>
               )}
               {!editable && (
                 <div className="muted small pad-y">{locked ? 'Hồ sơ đã gửi thẩm định nên không sửa được kết quả. Thẩm định viên trả bổ sung thì mới sửa tiếp.' : 'Chỉ xem. Trưởng đơn vị chủ trì đã nhận phân công, Phòng QLCL và Ban Giám đốc chấm được khi kỳ đang mở; đầu mối nộp minh chứng ở từng tiêu chí.'}</div>
@@ -599,6 +600,7 @@ function SampleCheck({ a, status, onChange, onFiles, editable }) {
 }
 
 function SampleRow({ s, n, editable, onPatch, onFiles, onRemove }) {
+  const { uploads } = configOf(useStore().state)
   const input = useRef()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -608,7 +610,7 @@ function SampleRow({ s, n, editable, onPatch, onFiles, onRemove }) {
     setError('')
     setBusy(true)
     const added = []
-    const failed = await putFiles(list, (fileId, f) => added.push({ fileId, name: f.name, size: f.size }))
+    const failed = await putFiles(list, uploads, (fileId, f) => added.push({ fileId, name: f.name, size: f.size }))
     try {
       if (added.length) onFiles((old) => [...old, ...added])
     } catch (e) {
@@ -644,13 +646,13 @@ function SampleRow({ s, n, editable, onPatch, onFiles, onRemove }) {
       />
       {editable ? (
         <div className="sample-acts">
-          <button type="button" className="icon-btn subtle" title={`Đính kèm tệp, ảnh (mỗi tệp tối đa ${fmtSize(MAX_FILE)})`} aria-label={`Đính kèm tệp cho mẫu ${n}`} disabled={busy} onClick={() => input.current.click()}>
+          <button type="button" className="icon-btn subtle" title={`Đính kèm tệp (${fileHint(uploads)})`} aria-label={`Đính kèm tệp cho mẫu ${n}`} disabled={busy} onClick={() => input.current.click()}>
             <Paperclip size={15} />
           </button>
           <button type="button" className="icon-btn subtle" aria-label={`Xóa mẫu ${n}`} disabled={busy} onClick={onRemove}>
             ×
           </button>
-          <FileInput ref={input} multiple aria-label={`Tệp của mẫu ${n}`} onFiles={upload} />
+          <FileInput ref={input} multiple accept={fileAccept(uploads)} aria-label={`Tệp của mẫu ${n}`} onFiles={upload} />
         </div>
       ) : (
         <span />
@@ -707,7 +709,7 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
     api.setAssessment(code, cr.no, get(), label)
   }
   const w = state.work?.[critKey(code, cr.no)]
-  const approving = w?.status === 'review' && canApproveWork(me, resp, w) // chấm xong là duyệt, kể cả giữ nguyên kết quả cũ
+  const approving = w?.status === 'review' && canApproveWork(state, me, resp, w) // chấm xong là duyệt, kể cả giữ nguyên kết quả cũ
   const setResult = (r) => {
     if (r === 'dat' && (a.result !== 'dat' || approving) && block) {
       if (!open) onToggle()
@@ -997,7 +999,7 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
                                 </optgroup>
                               </Select>
                             </Field>
-                            <Field label="Thời hạn khắc phục" hint={a.due ? (risk === 'ratcao' && daysLeft(a.due) > FIX_DAYS ? `Nguy cơ Rất cao: khi giao việc hạn chỉ tối đa ${FIX_DAYS} ngày` : '') : isHighRisk(risk) ? `Để trống: trong ${FIX_DAYS} ngày từ khi giao việc, vì nguy cơ ${RISK[risk].label}` : planDue ? `Để trống: theo hạn mục tiêu ${fmtDate(planDue)}` : ''}>
+                            <Field label="Thời hạn khắc phục" hint={a.due ? (risk === 'ratcao' && daysLeft(a.due) > FIX_DAYS ? `Nguy cơ Rất cao: khi giao việc hạn chỉ tối đa ${FIX_DAYS} ngày` : '') : isHighRisk(risk) ? `Để trống: trong ${fixDays(state, risk)} ngày từ khi giao việc, vì nguy cơ ${RISK[risk].label}` : planDue ? `Để trống: theo hạn mục tiêu ${fmtDate(planDue)}` : ''}>
                               <DateInput value={a.due || ''} onChange={(e) => set({ due: e.target.value })} />
                             </Field>
                           </div>

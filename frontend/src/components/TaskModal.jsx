@@ -4,7 +4,7 @@ import { ask, say, go, DiscardModal, Modal, DateInput, Field, Avatar, Progress, 
 import EffectModal from './EffectModal'
 import { FlowPanel, TaskActionModal } from './TaskFlow'
 import { ReportForm, ReportView, useReportFiles } from './Report'
-import { StepEditor, StepList, newStep } from './Steps'
+import { StepEditor, StepList, StepNote, newStep, standIn } from './Steps'
 import { BAD_LINK, badLink, canSubmitReport, cleanReport, fileIdsOf, hasReport, NEED_REPORT, normReport, reportBlock } from '../lib/report'
 import { deleteFiles } from '../lib/files'
 import { getSnapshot, refresh } from '../lib/sync'
@@ -15,7 +15,7 @@ import { STANDARDS, STD_BY_CODE, fold, critKey } from '../data/catalog'
 import { coopUnits, respOf } from '../lib/resp'
 import { assignBlock, fixDue, fixLimitBlock, fixOwner } from '../lib/work'
 import { TASK_STATUS, TASK_PRIORITY, allCrits, critOf, critsOf, isHighRisk, isOverdue, riskOf, fmtDate, fmtDateTime, todayISO } from '../lib/rules'
-import { useStore, useMe, unitName, canManageAll, canAssignTo, canEditTask, canCloseTask, canConfirmEffect, isOrdered, assignmentOf, personName, saveBlock, uid } from '../store'
+import { useStore, useMe, unitName, canManageAll, canAssignTo, canEditTask, canCloseTask, canConfirmEffect, canPassTask, canStandInTask, isOrdered, stepBlock, taskStep, assignmentOf, personName, saveBlock, uid } from '../store'
 
 export function newTask(state, preset = {}) {
   const code = preset.standardCode || ''
@@ -134,10 +134,12 @@ export default function TaskModal({ task: initial, onClose }) {
   const coop = std && coopUnits(state, t.standardCode, t.criteria)
   const coopPeople = coop ? state.people.filter((p) => coop.includes(p.unitId) || t.collaborators.includes(p.id)) : state.people
   const allowedStatus = Object.keys(TASK_STATUS).filter(
-    (s) => s === initial.status || (!(isNew && ['review', 'done'].includes(s)) && (s !== 'done' || canCloseTask(me, { ...t, createdBy: t.createdBy || me.id })) && !submitBlock(state.tasks, draft, s)),
+    (s) => s === initial.status || (!(isNew && ['review', 'done'].includes(s)) && (s !== 'done' || canCloseTask(me, { ...t, createdBy: t.createdBy || me.id })) && !submitBlock(state.tasks, draft, s) && !stepBlock(state, initial, s)),
   )
   // chọn trạng thái rồi mới gỡ kết quả, minh chứng
   const statusBlock = !allowedStatus.includes(t.status) && (blocked || reportBlock(draft.report))
+  const step = initial.status === 'review' ? taskStep(state, initial) : null
+  const pass = canPassTask(state, me, initial)
   const pickingHead = canManageAll(me) && !t.parentId
   const progress = kids.length ? taskProgress(live) : stepProgress(t)
   const counted = countedSteps(t)
@@ -251,21 +253,29 @@ export default function TaskModal({ task: initial, onClose }) {
               <Send size={14} /> Nộp nghiệm thu
             </button>
           )}
-          {!form && initial.status === 'review' && canCloseTask(me, initial) && (
+          {!form && initial.status === 'review' && (pass || canCloseTask(me, initial)) && (
             <>
               <button className="btn" onClick={() => setRet(true)}>
                 <Undo2 size={14} /> Trả lại
               </button>
-              <button
-                className="btn primary"
-                onClick={() => {
-                  api.setTaskStatus(initial.id, 'done')
-                  send()
-                  onClose()
-                }}
-              >
-                <Check size={14} /> Nghiệm thu
-              </button>
+              {canStandInTask(state, me, initial) && (
+                <button className="btn" onClick={() => standIn(step, () => (api.passTask(initial.id), onClose()))}>
+                  <Check size={14} /> Duyệt thay
+                </button>
+              )}
+              {(pass || !step) && (
+                <button
+                  className="btn primary"
+                  onClick={() => {
+                    if (pass) api.passTask(initial.id)
+                    else api.setTaskStatus(initial.id, 'done')
+                    send()
+                    onClose()
+                  }}
+                >
+                  <Check size={14} /> {pass ? 'Duyệt' : 'Nghiệm thu'}
+                </button>
+              )}
             </>
           )}
           {!form && canConfirmEffect(state.tasks, me, initial) && (
@@ -327,6 +337,12 @@ export default function TaskModal({ task: initial, onClose }) {
           )}
         </div>
       )}
+      {(initial.history || []).filter((h) => h.instead).map((h) => (
+        <div key={h.at} className="muted small">
+          {personName(state, h.by)} duyệt thay ở bước "{h.name}", {fmtDateTime(h.at)}
+        </div>
+      ))}
+      <StepNote step={step} />
       {initial.returned && (
         <div className="cb-alert">
           <Undo2 size={13} /> <b>Cần làm thêm:</b> {initial.returned.text}{' '}

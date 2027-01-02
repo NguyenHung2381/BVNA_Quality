@@ -2,7 +2,8 @@ import { Fragment, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, UserCheck, X, Send } from 'lucide-react'
 import { useStore, useMe, canSetLead, canManageScope, unitName, personName } from '../store'
 import { STANDARDS, META, fold, CHAPTER_OPTIONS } from '../data/catalog'
-import { ACK_DAYS, RESP_MISSING, isUnsent, respAt, leadScopes, leaderOf, leadersOf, needsAck, respProgress, resolveResp, levelKey, critRespKey, scopeLabel, parseKey, supportScopes } from '../lib/resp'
+import { configOf } from '../lib/config'
+import { RESP_MISSING, isUnsent, respAt, leadScopes, leaderOf, leadersOf, needsAck, respProgress, resolveResp, levelKey, critRespKey, scopeLabel, parseKey, supportScopes } from '../lib/resp'
 import { allWork, workDone, workloadMap } from '../lib/work'
 import { visibleCodes } from '../lib/view'
 import { WorkBadge, DueText, SupportRow } from '../components/Work'
@@ -225,7 +226,7 @@ export default function Assign({ query }) {
               type="button"
               className="btn primary"
               disabled={!totals.unsent.length}
-              onClick={async () => (await ask('Gửi phân công', `Gửi ${totals.unsent.length} phân công cho ${unit ? unitName(state, unit) : 'các khoa'}? Mỗi khoa có ${ACK_DAYS} ngày làm việc để nhận hoặc trả lại.`)) && api.sendResp(totals.unsent.map((s) => s.key))}
+              onClick={async () => (await ask('Gửi phân công', `Gửi ${totals.unsent.length} phân công cho ${unit ? unitName(state, unit) : 'các khoa'}? Mỗi khoa ${configOf(state).ack ? `có ${configOf(state).days.ack} ngày làm việc để nhận hoặc trả lại` : 'làm được ngay, không cần bấm nhận'}.`)) && api.sendResp(totals.unsent.map((s) => s.key))}
             >
               <Send size={15} /> Gửi {totals.unsent.length} phân công{unit && ' của khoa đang lọc'}
             </button>

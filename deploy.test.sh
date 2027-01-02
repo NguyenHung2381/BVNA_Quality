@@ -19,7 +19,7 @@ EOF
 chmod +x bin/*
 
 git init -q -b main dev
-cp "$src/deploy.sh" dev/
+cp "$src/deploy.sh" "$src/backup.sh" dev/
 printf 'server/.env\nbackup/\n' > dev/.gitignore
 push() { echo "$1" > dev/ver; git -C dev add -A; git -C dev -c user.name=t -c user.email=t@t commit -qm "$1"; }
 run() { : > "$LOG"; code=0; bash srv/deploy.sh >out 2>&1 || code=$?; }

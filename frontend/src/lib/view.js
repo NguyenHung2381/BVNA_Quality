@@ -4,7 +4,7 @@ import { DEFAULT_ASSIGN, STANDARDS, STD_BY_CODE, critKey } from '../data/catalog
 import { isBlind, isCheckLocked, isResultLocked, rulesOf, shownChecks } from './coop.js'
 import { inFlow } from './flow.js'
 import { splitAssessment } from './records.js'
-import { canManageAll, canManageOrg, canReview, canSetLead, canViewAll } from './perm.js'
+import { canManageAll, canManageOrg, canReview, canSetLead, canViewAll, reviewsWork } from './perm.js'
 import { remindersOf } from './remind.js'
 import { allCriteriaResp, networkOf, parseKey } from './resp.js'
 import { critsOf } from './rules.js'
@@ -28,7 +28,7 @@ const ownSupport = (u, q) => q.fromUnit === u.unitId || q.toUnit === u.unitId ||
 
 // Tiêu chí người này được xem trong kỳ đang chọn: Map mã tiêu chuẩn → Set số tiêu chí, rỗng nếu không tiêu chí nào áp dụng.
 // Trưởng đơn vị: phần đơn vị chủ trì, phối hợp, có việc hoặc yêu cầu hỗ trợ; chủ trì cả tiêu chuẩn thì thấy đủ để gửi hồ sơ.
-// Tổ trưởng, thành viên: chỉ phần giao cho chính mình (đầu mối, phụ trách khắc phục, công việc, hỗ trợ).
+// Tổ trưởng, thành viên: chỉ phần giao cho chính mình (đầu mối, phụ trách khắc phục, công việc, hỗ trợ) và phần đang chờ mình duyệt trong khoa.
 // Thẩm định viên thấy cả tiêu chuẩn được phân công.
 export function visibleCrits(state, u) {
   const out = new Map()
@@ -48,7 +48,7 @@ export function visibleCrits(state, u) {
   // kỳ bắt khoa hỗ trợ nộp phần của mình thì người trong Mạng lưới QLCL của khoa nộp được nên cũng phải thấy tiêu chí
   const inNet = state.rounds.some((r) => r.rules) && networkOf(state, u.unitId).some((p) => p.id === u.id)
   const helps = (code) => head || (inNet && state.rounds.some((r) => rulesOf(state, code, r.id).support === 'done'))
-  for (const c of allCriteriaResp(state)) if (c.focal === u.id || (head && c.lead === u.unitId) || (c.support.includes(u.unitId) && helps(c.code))) add(c.code, [c.no])
+  for (const c of allCriteriaResp(state)) if (c.focal === u.id || (head && c.lead === u.unitId) || (c.support.includes(u.unitId) && helps(c.code)) || reviewsWork(state, u, c, state.work?.[critKey(c.code, c.no)])) add(c.code, [c.no])
   for (const map of Object.values(state.assessments))
     for (const [key, a] of Object.entries(map)) if (a.ownerId === u.id) add(parseKey(key).code, [parseKey(key).no])
   for (const [key, d] of Object.entries(state.dossiers)) {
@@ -147,8 +147,9 @@ const PAGES = {
   '/history': canViewAll,
   '/roadmap': canViewAll,
   '/system': canManageAll,
-  '/rounds': canManageAll,
   '/flow': canManageAll,
+  '/config': canManageAll,
+  '/rounds': canManageAll,
   '/scope': canSetLead,
   '/criteria': canSetLead,
   '/assign': (u) => canSetLead(u) || u.role === 'manager',

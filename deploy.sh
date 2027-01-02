@@ -11,13 +11,6 @@ die() { printf 'LỖI: %s\n' "$*" >&2; exit 1; }
 repo() { sudo -H -u "#$(stat -c %u .)" git "$@"; } # bằng chủ thư mục, để họ vẫn dùng git được ở đây
 up() { docker compose up -d --wait --wait-timeout 180 "$@"; }
 
-backup() { # schema.sql chạy ngay khi API khởi động, nên sao lưu trước
-  umask 077
-  mkdir -p backup
-  runuser -u postgres -- pg_dump -p "$(sed -n 's/^PGPORT=//p' server/.env | tail -n 1)" -Fc bvna_quality > "backup/truoc-deploy-${new:0:12}.dump"
-  ls -t backup/truoc-deploy-*.dump | tail -n +6 | xargs -r rm -- # giữ 5 bản gần nhất
-}
-
 main() { # trong hàm để bash đọc hết tệp trước khi git thay chính tệp này
   [ -f "$good" ] || repo rev-parse HEAD > "$good"
   repo fetch -q origin main
@@ -30,7 +23,7 @@ main() { # trong hàm để bash đọc hết tệp trước khi git thay chính
   echo "Deploy ${old:0:7} -> ${new:0:7}"
   repo reset -q --hard "$new"
   docker compose build
-  backup
+  bash backup.sh truoc-deploy 5 # schema.sql chạy ngay khi API khởi động, nên sao lưu trước
   if ! up; then
     docker compose logs --tail 40 || true
     echo "$new" > "$bad"

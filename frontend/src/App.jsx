@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import {
   LayoutDashboard, Users, BarChart3, Settings, Bell, Search, ChevronLeft, Menu, MoreVertical, X, Info, UserRound, Activity,
 } from 'lucide-react'
-import { useStore, useMe, ROLES, canManageAll, unitName } from './store'
-import { ask, say, useDropdown, useHashRoute, go, Avatar, Empty, ErrorBoundary } from './components/ui'
+import { useStore, useMe, ROLES, unitName } from './store'
+import { say, useDropdown, useHashRoute, go, Avatar, Empty, ErrorBoundary } from './components/ui'
 import { PasswordModal } from './components/Account'
 import { clearError, getSnapshot, logout, subscribe } from './lib/sync'
 import { fmtDate } from './lib/rules'
@@ -25,6 +25,7 @@ import People from './pages/People'
 import NetworkPage from './pages/Network'
 import Reports from './pages/Reports'
 import System, { HistoryPage, RoundsPage } from './pages/System'
+import Config from './pages/Config'
 import Assign from './pages/Assign'
 import UnitSpace from './pages/UnitSpace'
 import MyWork from './pages/MyWork'
@@ -54,7 +55,7 @@ const NAV = [
   ]],
   ['Quản trị', [
     ['Tài khoản & đơn vị', Users, [['/people', 'Tài khoản'], ['/units', 'Đơn vị khoa phòng'], ['/network', 'Mạng lưới quản lý chất lượng']]],
-    ['Hệ thống', Settings, [['/system', 'Hệ thống'], ['/history', 'Lịch sử nghiệp vụ']]],
+    ['Hệ thống', Settings, [['/system', 'Hệ thống'], ['/config', 'Cấu hình chung'], ['/history', 'Lịch sử nghiệp vụ']]],
   ]],
 ]
 // nhật ký cũ còn liên kết tới các thẻ trước đây
@@ -72,7 +73,7 @@ const canOpen = (...args) => safely(() => mayOpen(...args), true) // trang hỏn
 const COLLAPSE_KEY = 'bvna-sidebar-collapsed'
 
 export default function App() {
-  const { state, api } = useStore()
+  const { state } = useStore()
   const { offline, error } = useSyncExternalStore(subscribe, getSnapshot)
   const route = useHashRoute()
   const me = useMe()
@@ -154,6 +155,7 @@ export default function App() {
         '/network': <NetworkPage />,
         '/reports': <Reports />,
         '/system': <System />,
+        '/config': <Config />,
       }[path] || <Empty title="Không tìm thấy trang"><a href="#/">Về trang chính</a></Empty>
 
   const [group = '', , tabs = []] = nav.flatMap(([, list]) => list).find(([, , tabs]) => tabs.some(([to]) => to === path)) || []
@@ -270,19 +272,6 @@ export default function App() {
           </div>
         </header>
 
-        {state.tasks.some((t) => t.id.startsWith('demo-')) && (
-          <div className="banner">
-            <Info size={16} /> Đang hiển thị <b>dữ liệu minh họa</b> (kết quả đánh giá, công việc, văn bản là giả lập).
-            {canManageAll(me) && (
-              <button
-                className="btn sm"
-                onClick={async () => (await ask('Xóa toàn bộ dữ liệu', 'Xóa TOÀN BỘ dữ liệu của mọi người dùng, kể cả tệp minh chứng, nhân sự đã thêm và tài khoản của họ, để bắt đầu với dữ liệu trống?', { danger: true })) && api.reset().catch((e) => say(e.message))}
-              >
-                Xóa và bắt đầu dữ liệu thật
-              </button>
-            )}
-          </div>
-        )}
         {!round && (
           <div className="banner warn">
             <Info size={16} /> Chưa có kỳ đánh giá nào nên chưa chấm được. Phòng QLCL hoặc Ban Giám đốc lập và mở kỳ ở mục Tạo đợt, quy trình.

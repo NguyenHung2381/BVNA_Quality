@@ -11,7 +11,7 @@ const RETRY_MS = 5_000
 let snap = { phase: 'loading', state: null, expired: false, mustChange: false, offline: false, error: '' }
 let versions = {}
 let etag = ''
-let queue = [] // { op, fn, log, link, base, changes, tries }; base: trạng thái ngay trước thao tác
+let queue = [] // { op, fn, log, link, base, changes, tries, done }; base: trạng thái ngay trước thao tác, done: gọi khi máy chủ đã nhận
 const listeners = new Set()
 
 export const getSnapshot = () => snap
@@ -32,9 +32,12 @@ export async function call(method, path, body, headers = {}) {
     cache: 'no-store',
     headers: { ...(body && !raw && { 'Content-Type': 'application/json' }), ...headers },
     body: raw ? body : body && JSON.stringify(body),
+  }).catch(() => {
+    throw new Error('Không kết nối được máy chủ. Thử lại sau.')
   })
   if (res.ok || res.status === 304) return res
   const info = await res.json().catch(() => ({}))
+  if (res.status === 401 && snap.state) set({ expired: true }) // hiện hộp đăng nhập lại ngay, không chờ lần đồng bộ kế
   throw Object.assign(new Error(info.error || `Máy chủ báo lỗi ${res.status}`), { status: res.status, mustChange: info.mustChange })
 }
 
@@ -110,6 +113,7 @@ async function send(o) {
     return load()
   }
   queue.shift()
+  o.done?.()
   for (const c of o.changes) if (!c.data) delete versions[recordKey(c)]
   Object.assign(versions, saved.versions)
   if (saved.duplicate) {
@@ -129,6 +133,17 @@ export const sync = () =>
     }
   })
 
+// Gọi trước khi lưu biểu mẫu: tải bản mới nhất để thấy phần người khác vừa sửa khi biểu mẫu còn mở.
+// Mất mạng hoặc quá 3 giây thì thôi chờ, vẫn lưu như thường. Trả về false khi đang có lần lưu khác (bấm đúp): bỏ qua lần này
+let refreshing = false
+export async function refresh() {
+  if (refreshing) return false
+  refreshing = true
+  await Promise.race([serial(load).catch(handled), new Promise((r) => setTimeout(r, 3000))])
+  refreshing = false
+  return true
+}
+
 // Lưu biểu mẫu đã mở từ lúc dữ liệu là state: mutate ném Conflict nếu ghi đè lên chỗ người khác sửa sau đó
 let opened = null
 export async function saveFrom(state, act) {
@@ -140,7 +155,7 @@ export async function saveFrom(state, act) {
   }
 }
 
-export function mutate(fn, log, link) {
+export function mutate(fn, log, link, done) {
   const prev = snap.state
   const next = structuredClone(prev)
   fn(next)
@@ -151,7 +166,7 @@ export function mutate(fn, log, link) {
   if (changes.length) {
     const op = crypto.getRandomValues(new Uint32Array(4)).join('-')
     next.activity.unshift({ id: op, at: new Date().toISOString(), userId: prev.currentUserId, text, link })
-    queue.push({ op, fn, log: text, link, base: prev, changes, tries: 0 })
+    queue.push({ op, fn, log: text, link, base: prev, changes, tries: 0, done })
   }
   set({ state: next })
   if (changes.length) sync()
@@ -170,6 +185,7 @@ export async function login(username, password) {
   // người khác đăng nhập vào phiên đã hết hạn: bỏ thao tác dở của người trước
   if (snap.state && snap.state.currentUserId !== personId) {
     queue = []
+    window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true) // biểu mẫu dở là của người trước, không hỏi lại
     location.reload()
     return
   }

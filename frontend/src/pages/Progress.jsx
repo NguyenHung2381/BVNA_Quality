@@ -3,6 +3,7 @@ import { FileSpreadsheet, X } from 'lucide-react'
 import { useStore, unitName, personName } from '../store'
 import { fold, CHAPTER_OPTIONS } from '../data/catalog'
 import { allWork, funnel, FUNNEL, unitRanking, escalations, ESC_LEVEL, WORK } from '../lib/work'
+import { filterStds } from '../lib/dossier'
 import { RESULTS, fmtDate, pct, todayISO } from '../lib/rules'
 import { downloadExcel } from '../lib/export'
 import { exportUnit } from '../lib/unitReport'
@@ -13,20 +14,30 @@ import { EscTable } from './UnitSpace'
 
 export default function ProgressPage({ query }) {
   const { state } = useStore()
-  const list = useMemo(() => allWork(state), [state])
-  const F = useMemo(() => funnel(list), [list])
-  const ranking = useMemo(() => unitRanking(state, list), [state, list])
-  const esc = useMemo(() => escalations(state, list), [state, list])
+  // phạm vi đang lọc ở Tổng quan, tính giống Tổng quan để ra đúng số
+  const scopeUnit = query?.get('unit') || ''
+  const scopePrio = query?.get('prio') || ''
+  const { F, ranking, esc } = useMemo(() => {
+    const codes = (scopeUnit || scopePrio) && new Set(filterStds(state, { unit: scopeUnit, prio: scopePrio }).map((s) => s.code))
+    const inScope = (code) => !codes || codes.has(code)
+    const all = allWork(state)
+    const list = all.filter((c) => inScope(c.code))
+    return {
+      F: funnel(list),
+      ranking: unitRanking({ ...state, tasks: state.tasks.filter((t) => inScope(t.standardCode)), support: state.support.filter((q) => inScope(q.code)) }, list),
+      esc: escalations(state, all).filter((e) => inScope(e.code)),
+    }
+  }, [state, scopeUnit, scopePrio])
   const [tab, setTab] = useState(query?.get('tab') || 'funnel')
   const [stage, setStage] = useState(query?.get('stage') || 'focal')
   const [unit, setUnit] = useState('')
   const [chapter, setChapter] = useState('')
   const [q, setQ] = useState('')
-  const [escLv, setEscLv] = useState(0)
+  const [escLv, setEscLv] = useState(Number(query?.get('lv')) || 0)
 
   const qq = fold(q.trim())
   const stuck = (F.stuck[stage] || []).filter(
-    (c) => (!unit || c.lead === unit) && (!chapter || c.code.split('.')[0] === chapter) && (!qq || fold(`${c.code} ${c.no} ${c.text}`).includes(qq)),
+    (c) => (!unit || c.lead === unit) && (!chapter || c.code.split('.')[0] === chapter) && (!qq || `${c.code}.${c.no}`.startsWith(qq) || fold(`${c.code} ${c.no} ${c.text}`).includes(qq)),
   )
   const stageInfo = FUNNEL.find(([k]) => k === stage)
 
@@ -57,7 +68,13 @@ export default function ProgressPage({ query }) {
         title="Tiến độ & cảnh báo"
         sub={
           <>
-            {F.total.toLocaleString('vi-VN')} tiêu chí đang áp dụng đi qua 6 bậc. Bấm một bậc để xem tiêu chí đang kẹt ở đó; khoa nào chậm, việc nào đã báo vượt cấp.
+            {F.total.toLocaleString('vi-VN')} tiêu chí đang áp dụng. Bấm một bậc để xem tiêu chí đang kẹt ở đó.
+            {(scopeUnit || scopePrio) && (
+              <>
+                {' '}
+                Chỉ tính tiêu chuẩn {[scopeUnit && `do ${unitName(state, scopeUnit)} chủ trì`, scopePrio && `Ưu tiên ${scopePrio}`].filter(Boolean).join(', ')}. <a href="#/progress">Xem toàn viện</a>
+              </>
+            )}
           </>
         }
       />
@@ -79,11 +96,11 @@ export default function ProgressPage({ query }) {
           <div className="filters card">
             <b className="nowrap">{stageInfo[2]}</b>
             <SearchBox value={q} onChange={setQ} placeholder="Tìm mã, nội dung…" />
-            <Select value={unit} onChange={(e) => setUnit(e.target.value)}>
+            <Select aria-label="Lọc theo khoa chủ trì" value={unit} onChange={(e) => setUnit(e.target.value)}>
               <option value="">Mọi khoa chủ trì</option>
               <Options items={state.units} />
             </Select>
-            <Select value={chapter} onChange={(e) => setChapter(e.target.value)}>
+            <Select aria-label="Lọc theo chương" value={chapter} onChange={(e) => setChapter(e.target.value)}>
               <option value="">Mọi chương</option>
               <Options items={CHAPTER_OPTIONS} />
             </Select>

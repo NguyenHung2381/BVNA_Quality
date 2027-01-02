@@ -4,10 +4,10 @@ import { Fragment, useState } from 'react'
 import { Plus, Trash2, Check, Undo2, BellRing, Pencil, Send, Users, Split } from 'lucide-react'
 import { useStore, useMe, uid, unitName, personName, canDelegate, canEditTask, canCloseTask } from '../store'
 import { TASK_STATUS, critOf, isOverdue, fmtDate, daysLeft } from '../lib/rules'
-import { childrenOf, countedSteps, flowStats, givenSteps, inTeam, isLeadTask, stepProgress, taskProgress } from '../lib/taskflow'
+import { childrenOf, countedSteps, flowStats, givenSteps, inTeam, isLeadTask, stepProgress, submitBlock, taskProgress } from '../lib/taskflow'
 import { StepEditor, StepList, newStep } from './Steps'
 import { Table } from './DataTable'
-import { ask, Modal, DateInput, Field, Avatar, PeoplePicker, Progress, StatusBadge, Options, ModalFoot, Select, need } from './ui'
+import { ask, Modal, DateInput, Field, Avatar, PeoplePicker, Progress, StatusBadge, Options, ModalFoot, Select, need, pastDue } from './ui'
 
 // Tổ trưởng, nhân viên của khoa (không gồm người đang giữ nhiệm vụ)
 const staffOf = (state, task) => state.people.filter((p) => p.unitId === task.unitId && p.id !== task.assigneeId && ['teamlead', 'member'].includes(p.role))
@@ -128,7 +128,7 @@ function DelegateModal({ task, onClose }) {
                   <StaffOptions staff={staff} team={team} />
                 </Select>
               </Field>
-              <Field label="Hạn hoàn thành *" hint={task.due && r.due > task.due ? `Muộn hơn hạn của nhiệm vụ (${fmtDate(task.due)})` : ''}>
+              <Field label="Hạn hoàn thành *" hint={pastDue(r) || (task.due && r.due > task.due ? `Muộn hơn hạn của nhiệm vụ (${fmtDate(task.due)})` : '')}>
                 <DateInput value={r.due} onChange={(e) => set(r.id, { due: e.target.value })} />
               </Field>
               <Field label="Mục tiêu, kết quả cần đạt" full>
@@ -182,7 +182,7 @@ export function TaskActionModal({ mode, task, onClose }) {
       title={titles[mode]}
       onClose={() => onClose()}
       footer={
-        <ModalFoot onClose={onClose} why={need(mode === 'return' && !note && 'nội dung cần làm thêm')} onClick={save}>
+        <ModalFoot onClose={onClose} why={need(mode === 'return' && !note && 'nội dung cần làm thêm') || (mode === 'update' && submitBlock(state.tasks, task, f.status))} onClick={save}>
           {{ update: 'Lưu tiến độ', return: 'Trả lại', remind: 'Gửi nhắc' }[mode]}
         </ModalFoot>
       }
@@ -398,7 +398,8 @@ function ReportButton({ task }) {
 }
 
 // Phần phân công của 1 nhiệm vụ: tiến độ chung, người theo dõi, bảng việc. Dùng trong thẻ và trong chi tiết công việc.
-export function FlowPanel({ task, onOpen }) {
+// inModal: hộp chi tiết đã có ô nhập và nút nộp riêng; nộp bằng nút ở đây sẽ bỏ mất phần đang gõ
+export function FlowPanel({ task, onOpen, inModal }) {
   const { state, api } = useStore()
   const me = useMe()
   const [open, setOpen] = useState(false)
@@ -433,14 +434,14 @@ export function FlowPanel({ task, onOpen }) {
               )}
             </label>}
           </>
-        ) : (
+        ) : task.status === 'done' ? null : (
           <span className={`small ${team ? 'muted' : 'tone-text-warning-ink'}`}>
             {team ? `Tiến độ ${taskProgress(task)}% · chưa chia cho nhân viên trong tổ` : 'Chưa phân công cho tổ trưởng, nhân viên'}
           </span>
         )}
         <span className="grow" />
-        <ReportButton task={task} />
-        {team && !kids.length && task.assigneeId === me.id && ['todo', 'doing'].includes(task.status) && (
+        {!inModal && <ReportButton task={task} />}
+        {!inModal && team && !kids.length && task.assigneeId === me.id && ['todo', 'doing'].includes(task.status) && (
           <button type="button" className="btn sm" onClick={() => setUpd(true)}>
             <Pencil size={13} /> Cập nhật
           </button>

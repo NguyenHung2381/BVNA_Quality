@@ -4,6 +4,7 @@
 import { readFile } from 'node:fs/promises'
 import { UNIT_BY_ID, fold } from '../frontend/src/data/catalog.js'
 import { readXlsx } from '../frontend/src/lib/xlsx.js'
+import { contactBlock } from '../frontend/src/lib/username.js'
 import { normUsername } from './auth.js'
 import { pool, upsert, writeTx } from './db.js'
 
@@ -67,6 +68,7 @@ export async function importPeople(rows) {
       if (!/^[a-z0-9._-]{3,50}$/.test(login)) errors.push(`Dòng ${x.n}: tên đăng nhập "${x.login}" không hợp lệ`)
       if (seen.has(login)) errors.push(`Dòng ${x.n}: trùng tên đăng nhập "${x.login}"`)
       if (unitId == null) errors.push(`Dòng ${x.n}: không có đơn vị "${x.unit}"`)
+      if (contactBlock(x)) errors.push(`Dòng ${x.n}: ${contactBlock(x)}`)
       seen.add(login)
       // mọi người vào là Thành viên; vai trò ở hệ thống cũ chỉ ghi vào chức danh để tham khảo khi phân quyền
       return { id: `nv-${login}`, code: x.code, name: x.name, login, title: x.role === 'Thành viên' ? '' : x.role, unitId, role: 'member', phone: '', email: x.email }

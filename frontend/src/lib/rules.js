@@ -49,26 +49,37 @@ export const SAMPLE_PASS = 0.8
 // a: phần chấm, w: phần đầu mối đã nộp (state.work); minh chứng dạng tệp, đường dẫn, ghi chú chỉ nằm ở w
 export const hasBasis = (a, w) => !!(a?.evidence?.trim() || a?.docIds?.length || w?.evidence?.trim() || w?.report?.proofs?.length)
 
+// Khoảng trống máy tự ghi theo số mẫu, '' khi mẫu không dưới ngưỡng
+const SAMPLE_GAP = /^Mới có \d+\/\d+ mẫu đáp ứng, dưới ngưỡng 80%\.$/
+const sampleGap = (a) => (a.sampleTotal && (a.sampleOk || 0) / a.sampleTotal < SAMPLE_PASS ? `Mới có ${a.sampleOk || 0}/${a.sampleTotal} mẫu đáp ứng, dưới ngưỡng 80%.` : '')
+
 // Lý do tiêu chí chưa được ghi Đạt, hoặc null. result: kết quả phải ghi thay cho Đạt (null = chưa đủ căn cứ để kết luận)
 export function passBlock(a, documents) {
   if (isHighRisk(riskOf(a.freq, a.impact))) return { result: 'khongdat', text: 'Nội dung chưa đáp ứng có nguy cơ Cao / Rất cao. Đã khắc phục thì đánh giá lại nguy cơ ở tab Khắc phục.' }
+  if (a.sampleOk > a.sampleTotal) return { result: null, text: 'Số mẫu đạt lớn hơn số mẫu đã kiểm.' }
   if (a.sampleTotal && a.sampleOk == null) return { result: null, text: 'Chưa ghi số mẫu đáp ứng.' }
-  if (a.sampleTotal && a.sampleOk <= a.sampleTotal && (a.sampleOk || 0) / a.sampleTotal < SAMPLE_PASS)
-    return { result: 'khongdat', text: `Mới có ${a.sampleOk || 0}/${a.sampleTotal} mẫu đáp ứng, dưới ngưỡng 80%.` }
+  if (sampleGap(a)) return { result: 'khongdat', text: sampleGap(a) }
   if (a.method === 'tuanthu' && !a.sampleTotal) return { result: null, text: 'Tiêu chí tuân thủ cần ghi số mẫu đã kiểm và số mẫu đáp ứng.' }
   // không đòi văn bản đã ban hành, có số hiệu: thẩm định viên tự xem xét
   if (a.method === 'vanban' && !documents.some((d) => a.docIds?.includes(d.id))) return { result: null, text: 'Tiêu chí văn bản cần gắn ít nhất một văn bản.' }
   return null
 }
-// Bỏ kết quả Đạt khi căn cứ không còn cho phép
+// Bỏ kết quả Đạt khi căn cứ không còn cho phép; khoảng trống máy tự ghi thì theo số mẫu mới, người dùng tự viết thì giữ
 export function settle(a, documents) {
   const block = a.result === 'dat' && passBlock(a, documents)
-  return block ? { ...a, result: block.result, ...(block.result && !a.gap?.trim() && { gap: block.text }) } : a
+  const next = block ? { ...a, result: block.result, ...(block.result && !a.gap?.trim() && { gap: block.text }) } : a
+  return SAMPLE_GAP.test(next.gap) && next.gap !== sampleGap(next) ? { ...next, gap: sampleGap(next) } : next
+}
+// Câu báo khi sửa a thành b làm mất kết quả Đạt đang có, hoặc null
+export function dropText(a, b, documents) {
+  const block = a.result === 'dat' && b.result === 'dat' && passBlock(b, documents)
+  return block ? `${block.text} Kết quả Đạt ${block.result ? 'đổi thành Không đạt' : 'bị bỏ, tiêu chí trở về chưa chấm'}.` : null
 }
 
 // Văn bản, minh chứng cần rà soát trước khi dùng cho kỳ này
 export function docIssues(d, round) {
   return [
+    d.reviewAt && !/^\d{4}-/.test(d.reviewAt) && 'Hạn rà soát sai', // bản cũ tính hạn khi năm còn gõ dở
     d.status === 'expired' && 'Hết hiệu lực',
     d.status === 'issued' && d.reviewAt && d.reviewAt < todayISO() && 'Quá hạn rà soát',
     d.roundId && d.roundId !== round && 'Sai kỳ',
@@ -142,9 +153,10 @@ export const passOf = (round) =>
       return [l, { pass: pass ?? TCCS_RATE.pass, fail: fail ?? (pass == null ? TCCS_RATE.fail : 100) }]
     }),
   )
-const rateOk = (o, min) => o == null || (typeof o === 'object' && Object.entries(o).every(([l, v]) => ['1', '2', '3'].includes(l) && Number.isInteger(v) && v >= min && v <= 100))
+// mức không đánh giá thì không xét, ô của mức đó không hiện để sửa
+const rateOk = (o, min, target = 3) => o == null || (typeof o === 'object' && Object.entries(o).every(([l, v]) => ['1', '2', '3'].includes(l) && Number.isFinite(v) && (l > target || (Number.isInteger(v) && v >= min && v <= 100))))
 export const passIssue = (round) =>
-  !rateOk(round.pass, 1) ? 'Tỷ lệ cần đạt của mỗi mức phải là số nguyên từ 1 đến 100' : !rateOk(round.fail, 0) ? 'Tỷ lệ Không đạt tối đa của mỗi mức phải là số nguyên từ 0 đến 100' : null
+  !rateOk(round.pass, 1, round.target) ? 'Tỷ lệ cần đạt của mỗi mức phải là số nguyên từ 1 đến 100' : !rateOk(round.fail, 0, round.target) ? 'Tỷ lệ Không đạt tối đa của mỗi mức phải là số nguyên từ 0 đến 100' : null
 // Số liệu chỉ của các mức đợt phải đánh giá. H: hospitalStats
 export const targetTotals = (H, round) => [1, 2, 3].filter((l) => l <= (round?.target || 3)).map((l) => H.byLevel[l]).reduce(add)
 export const passText = ({ pass, fail }) => `Đạt ≥ ${pass}%${fail < 100 ? `, Không đạt ≤ ${fail}%` : ''}`
@@ -235,6 +247,8 @@ export function shiftDay(iso, n) {
 }
 // Cùng ngày ở tháng m (từ 0, được âm hoặc quá 11) của năm y; tháng ngắn hơn thì lấy ngày cuối tháng
 export const toMonth = (iso, y, m) => new Date(Date.UTC(y, m, Math.min(iso.slice(8), new Date(Date.UTC(y, m + 1, 0)).getUTCDate()))).toISOString().slice(0, 10)
+// Hạn rà soát tính sẵn: 2 năm sau ngày ban hành. Năm đang gõ dở (0002, 0020…) thì chưa tính
+export const reviewDate = (issuedAt) => (issuedAt >= '1900' ? toMonth(issuedAt, Number(issuedAt.slice(0, 4)) + 2, Number(issuedAt.slice(5, 7)) - 1) : '')
 // Ngày cách iso n ngày làm việc. shortcut: chỉ bỏ thứ Bảy, Chủ nhật, thêm danh sách ngày lễ khi cần tính chính xác
 export function addWorkdays(iso, n) {
   const d = new Date(dayOf(iso) + 'T00:00:00Z')
@@ -255,3 +269,5 @@ export function fmtDateTime(iso) {
   return dt.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 export const pct = (x, digits = 0) => `${(x * 100).toFixed(digits)}%`
+// Tỷ lệ đem so với ngưỡng: giữ một chữ số lẻ và cắt phần sau, để 39/49 không hiện thành 80%
+export const rateText = (x) => `${Math.floor(x * 1000 + 1e-6) / 10}%`

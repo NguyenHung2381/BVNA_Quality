@@ -129,7 +129,7 @@ export function ReportForm({ value: r, onChange, code, resultLabel = 'Kết qu�
                       <input value={p.note} aria-label="Ghi chú minh chứng" onChange={(e) => patchIn('proofs', p.id, { note: e.target.value })} placeholder={p.type === 'note' ? 'Nội dung, nơi lưu bản giấy…' : 'Ghi chú: số hiệu, trang, nội dung cần xem…'} />
                     </div>
                   )}
-                  {badUrl && <span className="small tone-text-critical">Đường dẫn không hợp lệ.</span>}
+                  {badUrl && <span className="small tone-text-critical">{p.url?.trim() ? 'Đường dẫn không hợp lệ.' : 'Chưa nhập đường dẫn.'}</span>}
                 </div>
               )
             })}

@@ -99,6 +99,20 @@ export const respAt = (state, key) => {
   return resolveResp(state, p.code, p.level ?? (p.no && critOf(state.overrides, p.code, p.no)?.level), p.no)
 }
 
+// Gọi trước khi đổi khoa chủ trì của phạm vi key: mức, tiêu chí bên trong đang theo khoa cũ thì bỏ gửi, xác nhận, đầu mối riêng;
+// phần đã tách cho khoa khác giữ nguyên. Sửa thẳng vào state
+export function resetInside(state, key) {
+  const p = parseKey(key)
+  const { leadKey } = respAt(state, key)
+  for (const [k, r] of Object.entries(state.resp || {})) {
+    const c = parseKey(k)
+    const inside = k !== key && c.code === p.code && (p.scope === 'std' || (p.scope === 'level' && c.scope === 'crit' && critOf(state.overrides, c.code, c.no)?.level === p.level))
+    if (!inside || respAt(state, k).leadKey !== leadKey) continue
+    for (const f of ['ack', 'sent', 'focal']) delete r[f]
+    if (!Object.keys(r).length) delete state.resp[k]
+  }
+}
+
 // Đơn vị phối hợp của các tiêu chí nos, hoặc của cả tiêu chuẩn khi nos rỗng
 export function coopUnits(state, code, nos = []) {
   // Phụ lục 1 ghi "các khoa LS", "các khoa/phòng"… bằng chữ nên suy ra theo loại đơn vị

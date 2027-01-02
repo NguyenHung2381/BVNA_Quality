@@ -4,7 +4,8 @@ export const NEWEST_FIRST = ['tasks', 'support', 'documents', 'reports', 'metric
 // dossiers: hồ sơ tự đánh giá, mã "<kỳ>/<tiêu chuẩn>"
 // reminders: kết quả xử lý nhắc việc, mã do lib/remind.js sinh
 // unitChecks: từng khoa tự đánh giá, mã "<kỳ>/<đơn vị>/<tiêu chuẩn>" (lib/unitCheck.js)
-export const MAPS = ['overrides', 'resp', 'work', 'dossiers', 'reminders', 'unitChecks']
+// coop: phần khoa hỗ trợ làm trong kỳ, mã "<kỳ>/<đơn vị hỗ trợ>/<tiêu chuẩn>" (lib/coop.js)
+export const MAPS = ['overrides', 'resp', 'work', 'dossiers', 'reminders', 'unitChecks', 'coop']
 export const COLLECTIONS = [...LISTS, ...MAPS, 'assessments']
 export const isList = (collection) => LISTS.includes(collection)
 
@@ -59,16 +60,30 @@ export function diff(prev, next) {
   return changes
 }
 
-// Các trường đã đổi của một bản ghi: { c, id, f: { trường: [trước, sau] } }. Bỏ các danh sách đã có lịch sử riêng.
+// Các trường đã đổi của một bản ghi: { c, id, f: { trường: [trước, sau] } }. Bỏ nội dung các danh sách đã có lịch sử riêng, nhưng vẫn kể bản ghi (f rỗng) để dòng nhật ký nào cũng thấy đã đổi gì.
 const NO_TRACE = ['history', 'comments', 'report', 'versions', 'samples', 'updatedAt', 'updatedBy', 'createdAt', 'progress']
 export function trace({ collection, id, data }, old) {
   const f = {}
   for (const k of new Set([...Object.keys(old || {}), ...Object.keys(data || {})]))
     if (!NO_TRACE.includes(k) && !same(old?.[k], data?.[k])) f[k] = [old?.[k] ?? null, data?.[k] ?? null]
-  return Object.keys(f).length ? [{ c: collection, id, f }] : []
+  return [{ c: collection, id, f }]
+}
+
+// Tóm tắt một dòng trace để hiện ngay trong nhật ký: { c, id, n: tên, op: 'add' | 'del', s: [trạng thái trước, sau], k: các trường đổi }.
+// Không kèm giá trị của trường nào ngoài trạng thái: kết quả chấm độc lập có thể đang được giấu
+export function factsOf({ c, id, f }, old, data) {
+  const { status, ...rest } = f
+  const n = (data || old).name || (data || old).title // nhân sự: title là chức danh
+  const op = !old ? 'add' : !data && 'del'
+  return { c, id, ...(typeof n === 'string' && { n: n.slice(0, 120) }), ...(op ? { op } : { ...(status && { s: status.map((x) => String(x ?? '')) }), k: Object.keys(rest).slice(0, 8) }) }
 }
 
 export class Conflict extends Error {}
+// Kèm lại chữ người dùng vừa gõ để không mất
+const typed = (values) => {
+  const texts = values.filter((x) => typeof x === 'string' && /\s/.test(x.trim())).map((x) => `"${x.replace(/<[^>]+>/g, ' ').trim()}"`)
+  return texts.length ? `. Bạn đã nhập: ${texts.join('; ')}` : ''
+}
 
 const hasIds = (x) => Array.isArray(x) && x.every((i) => isObj(i) && i.id != null)
 const plain = (x) => isObj(x) && !Array.isArray(x)
@@ -78,10 +93,11 @@ const plain = (x) => isObj(x) && !Array.isArray(x)
 export function merge(current, base, form) {
   if (same(form, base) || same(form, current)) return current
   if (same(current, base)) return form
-  if (hasIds(current) && hasIds(base) && hasIds(form)) {
+  const [c, b, f] = [current, base, form].map((x) => x ?? []) // chưa có danh sách thì coi như danh sách trống
+  if (hasIds(c) && hasIds(b) && hasIds(f)) {
     const find = (list, id) => list.find((x) => x.id === id)
-    const ids = [...new Set([...current, ...form].map((x) => x.id))]
-    return ids.map((id) => merge(find(current, id), find(base, id), find(form, id))).filter((x) => x !== undefined)
+    const ids = [...new Set([...c, ...f].map((x) => x.id))]
+    return ids.map((id) => merge(find(c, id), find(b, id), find(f, id))).filter((x) => x !== undefined)
   }
   if (plain(current) && plain(base) && plain(form)) {
     const out = {}
@@ -91,11 +107,12 @@ export function merge(current, base, form) {
     }
     return out
   }
-  throw new Conflict('Người khác vừa sửa cùng nội dung này')
+  throw new Conflict(`Người khác vừa sửa cùng nội dung này${typed([form])}`)
 }
 
 // Trường đi kèm hoặc tính ra từ trường khác: khác nhau không có nghĩa là hai người sửa cùng một chỗ
-const SIDE = ['at', 'by', 'progress', 'remind', 'updatedAt', 'updatedBy', 'submittedAt', 'submittedBy', 'approvedAt', 'approvedBy', 'acceptedAt', 'doneAt']
+// votes: ý kiến đủ thì hồ sơ tự chuyển bước và xóa votes, không phải làm mất ý kiến người kia (vẫn còn trong lịch sử)
+const SIDE = ['votes', 'at', 'by', 'progress', 'remind', 'updatedAt', 'updatedBy', 'submittedAt', 'submittedBy', 'approvedAt', 'approvedBy', 'acceptedAt', 'doneAt']
 const none = (x) => x == null || x === '' || (Array.isArray(x) && !x.length)
 const eq = (a, b) => (none(a) && none(b)) || same(a, b)
 
@@ -124,7 +141,5 @@ function lost(base, current, next) {
 export function guard(base, current, changes) {
   const [was, now] = [base, current].map((s) => new Map(toRecords(s).map((r) => [recordKey(r), r.data])))
   const mine = changes.flatMap((c) => lost(was.get(recordKey(c)), now.get(recordKey(c)), c.data))
-  if (!mine.length) return
-  const typed = mine.filter((x) => typeof x === 'string' && /\s/.test(x.trim())).map((x) => `"${x.replace(/<[^>]+>/g, ' ').trim()}"`)
-  throw new Conflict(`người khác vừa sửa cùng nội dung này${typed.length ? `. Bạn đã nhập: ${typed.join('; ')}` : ''}`)
+  if (mine.length) throw new Conflict(`người khác vừa sửa cùng nội dung này${typed(mine)}`)
 }

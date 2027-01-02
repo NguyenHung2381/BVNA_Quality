@@ -39,6 +39,7 @@ fi
 
 step 'Cấu hình server/.env'
 [ -f server/.env ] || sed '/^PGPORT=/d' server/.env.example | install -m 600 /dev/stdin server/.env
+sed -i 's/\r$//' server/.env # tệp chép từ Windows
 env_default PGPORT "$(pg_lsclusters -h | awk '$4 ~ /^online/ { print $3; exit }')"
 env_default PGPASSWORD "$(openssl rand -hex 24)"
 env_default ADMIN_PASSWORD "$(openssl rand -hex 8)"

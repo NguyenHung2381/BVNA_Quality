@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react'
 import { CalendarRange, Check, ChevronDown, Lock, Pencil, Plus, Settings, Trash2, Unlock } from 'lucide-react'
-import { useStore, useMe, canManageAll, personName, saveBlock } from '../store'
+import { useStore, useMe, canManageAll, personName, saveBlock, uid } from '../store'
 import { ROUND_PLAN, STANDARDS, TCCS_VERSION } from '../data/catalog'
-import { officialStats, roundBlock } from '../lib/dossier'
+import { GRADE, rulesIssue } from '../lib/coop'
+import { officialStats, roundBlock, unscoredOf } from '../lib/dossier'
+import { flowIssues } from '../lib/flow'
+import { isUnsaved } from '../lib/flowdraft'
 import { respProgress } from '../lib/resp'
 import { isOwnMilestone, milestoneOf } from '../lib/roadmap'
 import { fmtDate, fmtDateTime, hospitalStats, passIssue, passOf, passText, targetTotals, todayISO } from '../lib/rules'
 import { canOpen } from '../lib/view'
-import { ask, say, DateInput, Field, Modal, NoteModal, useDropdown, Options, ModalFoot, Select, need } from './ui'
+import { ask, say, go, DateInput, Field, Modal, NoteModal, useDropdown, Options, ModalFoot, Select, need } from './ui'
 
 const STATUS = { draft: ['Dự thảo', 's-review'], open: ['Đang mở', 'b-dat'], closed: ['Đã chốt', 'b-kad'] }
 const TARGET = { 1: 'Mức 1', 2: 'Mức 1 và 2', 3: 'Cả ba mức' }
@@ -47,7 +50,7 @@ export function RoundPicker() {
             {state.rounds.map((r) => {
               const on = r.id === state.activeRoundId
               return (
-                <button key={r.id} type="button" className={`pop-item ${on ? 'on' : ''}`} aria-current={on || undefined} onClick={() => (setOpen(false), on || api.setActiveRound(r.id))}>
+                <button key={r.id} type="button" className={`pop-item ${on ? 'on' : ''}`} aria-current={on || undefined} onClick={() => (setOpen(false), on || api.setActiveRound(r.id), window.location.hash.startsWith('#/flow') && go('/flow'))}>
                   <Check size={16} className="round-check" />
                   <span className="grow">
                     <b>{r.name}</b>
@@ -78,6 +81,7 @@ export default function Rounds() {
   const admin = canManageAll(me)
   const [edit, setEdit] = useState(null)
   const [move, setMove] = useState(null) // { r, to }
+  const [rules, setRules] = useState(null)
 
   return (
     <section className="card">
@@ -115,6 +119,19 @@ export default function Rounds() {
                     {milestoneOf(r) && `. Mốc: ${state.milestones.find((m) => m.id === milestoneOf(r))?.title || ''}`}
                   </div>
                   {!p && <div className="muted small">Cần đạt: {levels(r).map((l) => `Mức ${l} ${passText(passOf(r)[l])}`).join('; ')}</div>}
+                  {!p && (
+                    <div className="small">
+                      <a href={`#/flow?r=${r.id}`}>{r.flow ? `Quy trình riêng, ${r.flow.steps.length} bước` : admin && r.status !== 'closed' ? 'Các bước mặc định, vẽ quy trình riêng' : 'Các bước mặc định'}</a>
+                    </div>
+                  )}
+                  {!p && (r.rules || (admin && r.status !== 'closed')) && (
+                    <div className="small">
+                      {r.rules && <span className="muted">Làm chung: {rulesText(r.rules)}. </span>}
+                      <button type="button" className="link-btn" aria-label={`Quy tắc làm chung của kỳ ${r.name}`} onClick={() => setRules(r)}>
+                        {!r.rules ? 'Đặt quy tắc làm chung' : admin && r.status !== 'closed' ? 'Sửa quy tắc' : 'Xem quy tắc'}
+                      </button>
+                    </div>
+                  )}
                   {r.history?.length > 0 && (
                     <details className="small">
                       <summary className="muted">Lịch sử</summary>
@@ -186,18 +203,122 @@ export default function Rounds() {
       </table>
       {edit && <RoundModal round={edit} onClose={() => setEdit(null)} />}
       {move && <MoveModal {...move} onClose={() => setMove(null)} />}
+      {rules && <RulesModal round={rules} readOnly={!admin || rules.status === 'closed'} onClose={() => setRules(null)} />}
     </section>
+  )
+}
+
+const SUPPORT_RULE = { none: 'Không cần chờ khoa hỗ trợ', done: 'Mọi khoa hỗ trợ phải nộp xong phần của mình' }
+
+// Một dòng tóm tắt quy tắc của kỳ
+function rulesText({ support, grade, std = {} }) {
+  const n = Object.keys(std).length
+  return [support && 'chờ khoa hỗ trợ nộp xong mới gửi hồ sơ', grade && GRADE[grade].toLowerCase(), n && `${n} tiêu chuẩn đặt riêng`].filter(Boolean).join('; ')
+}
+
+// Quy tắc phối hợp giữa các khoa: cho cả kỳ và riêng từng tiêu chuẩn. Không đặt gì thì kỳ không có rules
+function RulesModal({ round, readOnly, onClose }) {
+  const { api } = useStore()
+  const [r, setR] = useState(() => round.rules || {})
+  const std = r.std || {}
+  // giá trị trống thì bỏ hẳn trường đó
+  const put = (o, k, v) => {
+    const { [k]: _, ...rest } = o
+    return v ? { ...rest, [k]: v } : rest
+  }
+  const setStd = (code, x) => setR({ ...r, std: put(std, code, x) })
+  const unset = Object.keys(std).filter((code) => !Object.keys(std[code]).length)
+  const double = r.grade === 'double' || Object.values(std).some((x) => x.grade === 'double')
+  const save = () => {
+    const next = Object.keys(std).length ? r : put(r, 'std')
+    api.setRules(round.id, Object.keys(next).length ? next : undefined)
+    onClose()
+  }
+  return (
+    <Modal
+      title={`Quy tắc làm chung, kỳ "${round.name}"`}
+      onClose={onClose}
+      footer={
+        readOnly ? (
+          <button type="button" className="btn" onClick={onClose}>
+            Đóng
+          </button>
+        ) : (
+          <ModalFoot onClose={onClose} why={unset.length ? `Chưa chọn quy tắc riêng cho ${unset.join(', ')}` : rulesIssue(r)} onClick={save}>
+            Lưu
+          </ModalFoot>
+        )
+      }
+    >
+      <fieldset disabled={readOnly} className="contents">
+        <div className="form-grid">
+          <Field label="Điều kiện gửi hồ sơ" full hint={r.support === 'done' ? 'Khoa chưa nhận hỗ trợ cũng tính là chưa xong; khoa đã từ chối thì không phải chờ.' : ''}>
+            <Select value={r.support || ''} onChange={(e) => setR(put(r, 'support', e.target.value))}>
+              <option value="">{SUPPORT_RULE.none}</option>
+              <option value="done">{SUPPORT_RULE.done}</option>
+            </Select>
+          </Field>
+          <Field label="Cách ra kết quả" full hint={r.grade ? 'Khi các khoa không thống nhất: khoa chủ trì chấm lại, hoặc Phòng QLCL quyết định kết quả cuối.' : ''}>
+            <Select value={r.grade || ''} onChange={(e) => setR(put(r, 'grade', e.target.value))}>
+              <Options items={Object.entries(GRADE).map(([k, label]) => [k === 'lead' ? '' : k, label])} />
+            </Select>
+          </Field>
+        </div>
+        {double && (
+          <div className="callout small" role="status">
+            Chấm độc lập: Phòng QLCL phải phân tiêu chí cho ít nhất một khoa khác ở trang <a href="#/unit-check?tab=assign">Khoa tự đánh giá</a>. Mỗi tiêu chí được chấm hai lần nên khối lượng chấm tăng.
+          </div>
+        )}
+        <div className="field flow-gap">
+          <span className="field-label">Tiêu chuẩn đặt riêng ({Object.keys(std).length})</span>
+          {STANDARDS.filter((s) => std[s.code]).map(({ code, title }) => {
+            const x = std[code]
+            return (
+              <div key={code} className="return-crit" role="group" aria-label={`Quy tắc riêng của ${code}`}>
+                <div className="row-between">
+                  <span className="grow">
+                    <span className="code">{code}</span> {title}
+                  </span>
+                  {!readOnly && (
+                    <button type="button" className="icon-btn subtle" title="Bỏ" aria-label={`Bỏ quy tắc riêng của ${code}`} onClick={() => setStd(code)}>
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+                <div className="form-grid">
+                  <Select aria-label={`Điều kiện gửi hồ sơ của ${code}`} value={x.support || ''} onChange={(e) => setStd(code, put(x, 'support', e.target.value))}>
+                    <option value="">Điều kiện gửi: theo kỳ</option>
+                    <Options items={Object.entries(SUPPORT_RULE)} />
+                  </Select>
+                  <Select aria-label={`Cách ra kết quả của ${code}`} value={x.grade || ''} onChange={(e) => setStd(code, put(x, 'grade', e.target.value))}>
+                    <option value="">Cách ra kết quả: theo kỳ</option>
+                    <Options items={Object.entries(GRADE)} />
+                  </Select>
+                </div>
+              </div>
+            )
+          })}
+          {!readOnly && (
+            <Select value="" aria-label="Thêm tiêu chuẩn đặt riêng" onChange={(e) => e.target.value && setStd(e.target.value, {})}>
+              <option value="">Thêm tiêu chuẩn đặt riêng</option>
+              <Options items={STANDARDS.filter((s) => !std[s.code]).map((s) => [s.code, `${s.code} ${s.title}`])} />
+            </Select>
+          )}
+        </div>
+      </fieldset>
+    </Modal>
   )
 }
 
 function MoveModal({ r, to, onClose }) {
   const { state, api } = useStore()
   const reopen = r.status === 'closed'
-  const block = to === 'closed' && roundBlock(state, r)
+  const gap = to === 'open' && (!reopen && isUnsaved(r) ? 'Sơ đồ quy trình của kỳ này còn thay đổi chưa lưu. Lưu hoặc bỏ thay đổi trước khi mở kỳ' : r.flow && flowIssues(r.flow, reopen ? undefined : state)[0]?.text)
+  const block = gap || (to === 'closed' && roundBlock(state, r))
   if (block)
     return (
       <Modal
-        title={`Chưa chốt được kỳ "${r.name}"`}
+        title={`Chưa ${gap ? 'mở' : 'chốt'} được kỳ "${r.name}"`}
         onClose={onClose}
         footer={
           <>
@@ -207,17 +328,19 @@ function MoveModal({ r, to, onClose }) {
             <button
               className="btn primary"
               onClick={() => {
-                api.setActiveRound(r.id)
-                location.hash = '/review'
+                if (!gap) api.setActiveRound(r.id)
+                go(gap ? `/flow?r=${r.id}` : '/review')
                 onClose()
               }}
             >
-              Xem hồ sơ
+              {gap ? 'Sửa quy trình' : 'Xem hồ sơ'}
             </button>
           </>
         }
       >
-        <p>{block}. Tiêu chuẩn không làm trong kỳ này thì ghi Không áp dụng kèm căn cứ.</p>
+        <p>
+          {block}.{!gap && ' Tiêu chuẩn không làm trong kỳ này thì ghi Không áp dụng kèm căn cứ.'}
+        </p>
       </Modal>
     )
   const p = r.kind === 'assign' && respProgress(state, r.id)
@@ -226,7 +349,7 @@ function MoveModal({ r, to, onClose }) {
     <NoteModal
       title={`${to === 'closed' ? 'Chốt' : reopen ? 'Mở lại' : 'Mở'} kỳ "${r.name}"`}
       label={reopen ? 'Lý do, số quyết định mở lại' : to === 'open' ? 'Căn cứ, số quyết định mở kỳ' : 'Căn cứ, ghi chú'}
-      hint={(to === 'closed' && warn) || ''}
+      hint={(to === 'closed' && warn) || (to === 'open' && r.kind !== 'assign' && !r.flow ? 'Kỳ chưa vẽ quy trình nên hồ sơ đi theo các bước mặc định: gửi, thẩm định, phê duyệt.' : '')}
       required={to === 'open'}
       onSave={(note) => api.updateRound(r.id, { status: to }, note)}
       onClose={onClose}
@@ -303,18 +426,25 @@ export function RoundModal({ round, onClose }) {
         <ModalFoot
           onClose={onClose}
           why={need(!r.name.trim() && 'tên kỳ', !r.date && (assign ? 'hạn hoàn thành' : 'hạn gửi hồ sơ')) || (r.start > r.date ? 'Ngày bắt đầu đang sau hạn' : passIssue(r))}
-          onClick={() => {
+          onClick={async () => {
             const next = { ...r, target: Number(r.target) }
             if (round.id) {
+              const bare = next.target > (round.target || 3) ? unscoredOf(state, next) : []
+              if (bare.length && !(await ask('Nâng mức đánh giá', `${bare.length} hồ sơ đã gửi hoặc đã duyệt chưa có đủ kết quả ở mức mới (${bare.slice(0, 5).join(', ')}). Các hồ sơ này phải trả lại hoặc mở lại để khoa chấm bổ sung thì mới chốt được kỳ. Vẫn lưu?`, { yes: 'Vẫn lưu' }))) return
               const block = saveBlock('rounds', next, round)
               if (block) return say(block)
               const { name, start, date, target, pass, fail, basis, scope, milestone } = next
               api.updateRound(round.id, { name, start, date, ...(!assign && { target, pass, fail }), basis, scope, ...(milestone != null && { milestone }) })
-            } else api.addRound(assign ? { ...next, copyFrom: '' } : next)
+            } else if (assign) api.addRound({ ...next, copyFrom: '' })
+            else {
+              const id = uid('r')
+              api.addRound({ ...next, id })
+              go(`/flow?r=${id}`) // lập kỳ xong thì vẽ quy trình luôn
+            }
             onClose()
           }}
         >
-          {round.id ? 'Lưu' : 'Lập dự thảo'}
+          {round.id ? 'Lưu' : assign ? 'Lập dự thảo' : 'Lập và tạo quy trình'}
         </ModalFoot>
       }
     >

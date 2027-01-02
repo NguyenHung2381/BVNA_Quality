@@ -8,26 +8,32 @@ process.env.PGOPTIONS = `-c search_path=${SCHEMA}`
 const { app, seed } = await import('./app.js')
 const { migrate, pool } = await import('./db.js')
 const { importPeople } = await import('./import-people.js')
-const { Conflict, diff, guard, merge } = await import('../frontend/src/lib/records.js')
-const { STANDARDS, DEFAULT_ASSIGN, phaseOf } = await import('../frontend/src/data/catalog.js')
-const { applyDossier, dossierActions, lastIssues, missingOf, returnWork, roundBlock, spreadReviews } = await import('../frontend/src/lib/dossier.js')
-const { assignmentOf } = await import('../frontend/src/lib/perm.js')
-const { remindersOf } = await import('../frontend/src/lib/remind.js')
-const { ackDue, coopUnits, leadScopes, respAt, respOf, respProgress, supportScopes } = await import('../frontend/src/lib/resp.js')
-const { metricOk, latestMetrics, nextPeriod } = await import('../frontend/src/lib/metrics.js')
+const { shapeIssue } = await import('./shape.js')
+const { Conflict, diff, factsOf, guard, merge, toRecords } = await import('../frontend/src/lib/records.js')
+const { STANDARDS, STD_BY_CODE, DEFAULT_ASSIGN, phaseOf } = await import('../frontend/src/data/catalog.js')
+const { applyDossier, dossierActions, dossierBlock, lastIssues, missingOf, returnWork, roundBlock, spreadReviews, stepBlock, voteState, waitingOn } = await import('../frontend/src/lib/dossier.js')
+const { assignmentOf, ownPerms } = await import('../frontend/src/lib/perm.js')
+const { canHandleReminder, remindersOf } = await import('../frontend/src/lib/remind.js')
+const { ackDue, coopUnits, leadScopes, resetInside, respAt, respOf, respProgress, supportScopes } = await import('../frontend/src/lib/resp.js')
+const { metricIssues, metricOk, latestMetrics, nextPeriod, twinMetric } = await import('../frontend/src/lib/metrics.js')
 const { milestoneStats, missingDocs } = await import('../frontend/src/lib/roadmap.js')
 const { initialState } = await import('../frontend/src/lib/initial.js')
 const { canOpen, visibleCodes, visibleCrits } = await import('../frontend/src/lib/view.js')
-const { addWorkdays, allCrits, critOf, critsOf, daysLeft, fmtDate, hospitalStats, passBlock, passOf, settle, shiftDay, standardStats, targetTotals, todayISO, toMonth } = await import('../frontend/src/lib/rules.js')
+const { addWorkdays, allCrits, critOf, critsOf, daysLeft, docIssues, dropText, fmtDate, hospitalStats, passBlock, passOf, rateText, reviewDate, riskOf, settle, shiftDay, standardStats, targetTotals, todayISO, toMonth } = await import('../frontend/src/lib/rules.js')
 const { applyCrits, applyImport, critSheet, frozenRounds, planImport, writeCrit } = await import('../frontend/src/lib/criteria.js')
 const { BAD_LINK, reportBlock } = await import('../frontend/src/lib/report.js')
 const { readXlsx, writeXlsx, zip } = await import('../frontend/src/lib/xlsx.js')
 const { checkRows, checkStats } = await import('../frontend/src/lib/unitCheck.js')
-const { allWork, alertsFor, assignBlock, escalations, fixDue, gradesWork, leadStats, workDue } = await import('../frontend/src/lib/work.js')
+const { allWork, alertsFor, assignBlock, escalations, fixDue, fixLimitBlock, gradesWork, leadStats, workDue } = await import('../frontend/src/lib/work.js')
 const { groupItems, myWork } = await import('../frontend/src/lib/mywork.js')
-const { cancelSupportTask, finishSupport } = await import('../frontend/src/lib/taskflow.js')
+const { drawn, gripAt, ratioAt, routes, slide, toLine } = await import('../frontend/src/lib/flowline.js')
+const { cancelSupportTask, closeBlock, finishSupport, submitBlock } = await import('../frontend/src/lib/taskflow.js')
+const { actorsOf, blankFlow, fixFlow, flowIssues, flowShape, isBack, needText, orderOf, sampleFlow, tidy } = await import('../frontend/src/lib/flow.js')
+const { canCloseTask, canConfirmEffect } = await import('../frontend/src/lib/perm.js')
+const { fixOwner } = await import('../frontend/src/lib/work.js')
 const { usernameFor } = await import('../frontend/src/lib/username.js')
-const { withoutTask } = await import('../frontend/src/lib/dossier.js')
+const { backupBlob, readBackup } = await import('../frontend/src/lib/backup.js')
+const { passedSteps, withoutTask } = await import('../frontend/src/lib/dossier.js')
 
 const PASS = 'mat-khau-thu'
 const HCQT_CODES = STANDARDS.filter((s) => DEFAULT_ASSIGN[s.code].lead === 'HCQT').map((s) => s.code)
@@ -54,6 +60,9 @@ async function client(username, password = PASS) {
 }
 const change = (call, ...changes) => call('POST', '/api/changes', { changes })
 const add = (collection, id, data) => ({ collection, id, data })
+// Ghi Đạt cho mọi tiêu chí chưa chấm của một kỳ, thẳng vào CSDL
+const gradeAll = (round, only = () => true) =>
+  pool.query(`insert into records (collection, id, data) select 'assessments', i, '{"result":"dat"}' from unnest($1::text[]) i on conflict do nothing`, [STANDARDS.flatMap((s) => s.criteria.filter(only).map((c) => `${round}/${s.code}#${c.no}`))])
 
 let admin, hcqt, khth, nv
 before(async () => {
@@ -94,6 +103,11 @@ test('gộp biểu mẫu với thay đổi của người khác', () => {
   const form = { ...base, leadId: undefined, checklist: [{ id: 'c1', done: true }, { id: 'c4' }] }
   assert.deepEqual(merge(current, base, form), { title: 'A', due: '2', checklist: [{ id: 'c1', done: true }, { id: 'c3' }, { id: 'c4' }] })
   assert.throws(() => merge({ ...base, title: 'B' }, base, { ...base, title: 'C' }), Conflict)
+  // trả lại chữ vừa gõ
+  assert.throws(() => merge({ ...base, title: 'B' }, base, { ...base, title: 'Tổ phó tổ điện' }), /"Tổ phó tổ điện"/)
+  // hai người cùng thêm buổi tập huấn vào mốc chưa có buổi nào: giữ cả hai
+  assert.deepEqual(merge({ id: 'm', sessions: [{ id: 'b1' }] }, { id: 'm' }, { id: 'm', sessions: [{ id: 'b2' }] }), { id: 'm', sessions: [{ id: 'b1' }, { id: 'b2' }] })
+  assert.throws(() => merge({ docs: ['a'] }, {}, { docs: ['b'] }), Conflict)
 })
 
 test('làm lại thao tác không ghi đè lên phần người khác vừa sửa', () => {
@@ -182,6 +196,79 @@ test('một thay đổi bị từ chối thì cả nhóm không được ghi', a
   assert.equal((await admin('GET', '/api/state')).body.state.documents.length, 0)
 })
 
+test('văn bản: đang làm căn cứ thì không xóa được, kể cả ở kỳ cũ; đã ban hành thì nhân viên không xóa', async () => {
+  const doc = (id, more) => add('documents', id, { id, title: id, unitId: 'HCQT', createdBy: 'nv1', ...more })
+  const del = async (call, id, collection = 'documents') => (await change(call, { ...add(collection, id, null), version: (await admin('GET', '/api/state')).body.versions[`${collection}/${id}`] }))
+  assert.equal((await change(nv, doc('vb'), doc('vb-nhap'), doc('vb-cu', { status: 'draft', versions: [{ id: 'v1', status: 'issued' }] }), doc('vb-bh', { status: 'issued' }))).status, 200)
+  const proof = { proofs: [{ id: 'p', type: 'doc', docId: 'vb' }] }
+  for (const [collection, id, data] of [
+    ['assessments', 'r-cu/1.1.1#1', { result: 'dat', docIds: ['vb'] }],
+    ['work', '1.1.1#1', { report: proof }],
+    ['coop', 'r-cu/KHTH/1.1.1', { items: { 1: { report: proof } } }],
+    ['tasks', 'viec-vb', { id: 'viec-vb', title: 'Việc', unitId: 'HCQT', report: proof }],
+    ['milestones', 'moc-vb', { id: 'moc-vb', title: 'Mốc', due: '2028-01-01', docIds: ['vb'] }],
+  ]) {
+    await pool.query('insert into records (collection, id, data) values ($1, $2, $3)', ['rounds', 'r-cu', { id: 'r-cu', name: 'Kỳ cũ', status: 'closed' }])
+    await pool.query('insert into records (collection, id, data) values ($1, $2, $3)', [collection, id, data])
+    const r = await del(admin, 'vb')
+    assert.equal(r.status, 400, collection)
+    assert.match(r.body.error, /căn cứ ở 1 nơi/)
+    await pool.query('delete from records where (collection = $1 and id = $2) or id = $3', [collection, id, 'r-cu'])
+  }
+  assert.deepEqual([(await del(nv, 'vb-bh')).status, (await del(nv, 'vb-cu')).status], [403, 403])
+  // đưa về dự thảo mà bỏ dấu vết bản đã ban hành để xóa thì không được, giữ dấu vết thì được
+  const draft = async (more) => (await change(nv, { ...doc('vb-bh', { status: 'draft', ...more }), version: 1 })).status
+  assert.deepEqual([await draft({}), await draft({ versions: [{ id: 'v1', status: 'issued' }] })], [403, 200])
+  for (const [call, id] of [[nv, 'vb'], [nv, 'vb-nhap'], [hcqt, 'vb-bh'], [admin, 'vb-cu']]) assert.equal((await del(call, id)).status, 200, id)
+  // mốc tự thêm xóa được, mốc của Kế hoạch thì không
+  await change(admin, add('milestones', 'moc-nham', { id: 'moc-nham', title: 'Nhầm', due: '2028-01-01' }))
+  assert.deepEqual([(await del(hcqt, 'moc-nham', 'milestones')).status, (await del(admin, 'moc-nham', 'milestones')).status, (await del(admin, 'm5', 'milestones')).status], [403, 200, 400])
+})
+
+test('bản ghi sai kiểu thì không nhận, vì làm hỏng trang của mọi người; trường thiếu, trống, lạ vẫn nhận', async () => {
+  for (const r of toRecords(initialState())) assert.equal(shapeIssue(r), null)
+  const t = { id: 'x', title: 'Việc', status: 'todo', createdBy: 'head-QLCL' }
+  const doc = { id: 'x', title: 'Văn bản', createdBy: 'head-QLCL' }
+  const bad = {
+    tasks: [{ title: undefined }, { title: 5 }, { status: 'la' }, { due: 'mai' }, { due: '2027-13-01' }, { checklist: 'x' }, { checklist: [null] }, { comments: {} }, { report: { proofs: 'x' } }, { standardCode: '9.9.9' }].map((x) => ({ ...t, ...x })),
+    documents: [{ standards: '1.1.1' }, { status: 'la' }, { issuedAt: 20270101 }, { file: 'a.pdf' }].map((x) => ({ ...doc, ...x })),
+    people: [{ id: 'x', name: 'A', role: 'vua' }, { id: 'x', role: 'member' }],
+    milestones: [{ id: 'x', title: 'Mốc', due: '2027-01-01', sessions: [{ title: 'Buổi 1' }] }],
+    reports: [{ id: 'x', name: 'Quý I', summary: { dat: 1 } }],
+  }
+  for (const [collection, list] of Object.entries(bad))
+    for (const data of list) {
+      const res = await change(admin, add(collection, 'x', data))
+      assert.deepEqual([res.status, /: trường /.test(res.body.error)], [400, true], `${JSON.stringify(data)} ${res.text}`)
+    }
+  for (const [collection, id, data] of [
+    ['assessments', 'r-nen/1.1.1#9', { docIds: 'd1' }], ['assessments', 'r-nen/1.1.1#9', { freq: 9 }], ['assessments', 'r-nen/1.1.1#9', { samples: [{ files: 'x' }] }], ['dossiers', 'r-nen/1.1.1', { status: 'submitted', history: 'x' }],
+    ['resp', '1.1.1#1', { sent: { by: 'head-QLCL', at: 'hôm qua' } }], ['resp', '1.1.1#1', { due: 'mai' }], ['resp', '1.1.1#1', { support: 'KHTH' }], ['overrides', '1.1.1', { crits: { 1: 'x' } }], ['work', '1.1.1#1', { blocker: 'x', history: 'x' }],
+  ]) assert.match((await change(admin, add(collection, id, data))).text, /: trường /, id)
+  assert.equal((await admin('GET', '/api/state')).status, 200)
+  assert.equal(shapeIssue(add('tasks', 'x', { ...t, due: '', start: null, criteria: null, la: 1, report: { proofs: null } })), null)
+  // dữ liệu hỏng có từ trước không chặn việc sửa chỗ khác, nhưng không ghi thêm được chỗ hỏng mới
+  const old = { ...t, due: 'mai', checklist: [{ id: 'c', done: 'x' }] }
+  assert.equal(shapeIssue(add('tasks', 'x', { ...old, title: 'Tên mới', checklist: [...old.checklist, { id: 'c2', text: 'Bước 2' }] }), old), null)
+  assert.match(shapeIssue(add('tasks', 'x', { ...old, due: 'mốt' }), old), /trường due/)
+})
+
+test('nhật ký: không đổi gì thì không ghi dòng nào; dòng nào cũng kể bản ghi đã đổi', async () => {
+  const lines = async () => (await admin('GET', '/api/state')).body.state.activity
+  const t = { id: 'tlog', title: 'Việc', status: 'todo', assigneeId: 'nv1', unitId: 'HCQT', createdBy: 'head-QLCL', progress: 0 }
+  assert.equal((await change(admin, add('tasks', 'tlog', t))).status, 200)
+  const before = (await lines()).length
+  const log = 'Phê duyệt hồ sơ 2.1.3'
+  const send = (data) => nv('POST', '/api/changes', { log, changes: [{ ...add('tasks', 'tlog', data), version: 1 }] })
+  assert.deepEqual((await send(t)).body, { versions: {} })
+  assert.equal((await lines()).length, before)
+  assert.equal((await send({ ...t, comments: [{ id: 'c', by: 'nv1', at: '2027-01-02T01:00:00.000Z', text: 'x' }] })).status, 200)
+  const [line] = await lines()
+  assert.equal(line.text, log)
+  assert.deepEqual((await admin('GET', `/api/activity/${line.id}`)).body, [{ c: 'tasks', id: 'tlog', f: {} }])
+  await change(admin, { ...add('tasks', 'tlog', null), version: 2 })
+})
+
 test('gửi lại cùng thao tác không ghi hai lần; dữ liệu chưa đổi thì trả 304', async () => {
   const body = { op: 'op-1', changes: [add('documents', 'd9', { id: 'd9', title: 'A', createdBy: 'head-QLCL' })] }
   assert.equal((await admin('POST', '/api/changes', body)).body.versions['documents/d9'], 1)
@@ -211,6 +298,18 @@ test('phân công: khoa chủ trì chỉ định đầu mối, không tự đổ
   assert.equal((await change(admin, add('work', '1.1.1#3', w('head-QLCL', { direct: true })))).status, 403)
   assert.equal((await change(hcqt, add('work', '1.1.1#3', w('head-HCQT', { direct: true })))).status, 200)
   assert.equal((await change(nv, add('work', '1.1.1#1', { direct: true }))).status, 409)
+})
+
+test('phân công: khoa, đầu mối phải có thật', async () => {
+  const put = async (call, collection, id, data) => (await change(call, { ...add(collection, id, data), version: (await admin('GET', '/api/state')).body.versions[`${collection}/${id}`] })).status
+  for (const data of [{ lead: 'KHONG-CO' }, { support: ['KHTH', 'KHONG-CO'] }, { focal: 'khong-co' }, { focal: 'head-KHTH' }, { lead: 'KHTH', focal: 'nv1' }]) assert.equal(await put(admin, 'resp', '1.1.1#7', data), 400, JSON.stringify(data))
+  for (const data of [{ lead: 'KHONG-CO' }, { coop: ['KHONG-CO'] }]) assert.equal(await put(admin, 'overrides', '1.1.3', data), 400, JSON.stringify(data))
+  assert.equal(await put(hcqt, 'resp', '1.1.1#7', { focal: 'head-KHTH' }), 400)
+  assert.equal(await put(admin, 'resp', '1.1.1#7', { lead: 'KHTH', focal: 'head-KHTH', support: ['HCQT'] }), 200)
+  // khoa hỗ trợ đã bị bỏ từ trước không chặn việc sửa phần khác
+  await pool.query(`update records set data = data || '{"support":["DA-BO"]}' where collection = 'resp' and id = '1.1.1#7'`)
+  assert.equal(await put(admin, 'resp', '1.1.1#7', { lead: 'KHTH', focal: 'head-KHTH', support: ['DA-BO', 'HCQT'], note: 'Ghi thêm' }), 200)
+  assert.equal(await put(admin, 'resp', '1.1.1#7', null), 200)
 })
 
 test('trưởng khoa chấm và duyệt một lần; đầu mối chỉ nộp minh chứng', async () => {
@@ -291,6 +390,22 @@ test('phân công: QLCL gửi, khoa nhận hoặc trả lại từng tiêu chí,
   const moved = { ...state, overrides: { ...state.overrides, [FRESH]: { lead: 'CNTT' } }, resp: { ...state.resp, [FRESH]: {} } }
   assert.equal(respOf(moved, FRESH, 2).ackStatus, 'none')
   assert.ok(!leadScopes(moved).some((s) => s.key === `${FRESH}#2`))
+
+  // đổi khoa rồi đổi lại thì phải gửi, nhận lại từ đầu; phần đã tách cho khoa khác và yêu cầu của QLCL giữ nguyên
+  const lv = critOf(state.overrides, FRESH, 2).level
+  const back = structuredClone(state)
+  Object.assign(back.resp, { [`${FRESH}#1`]: { focal: 'head-HCQT', note: 'riêng' }, [`${FRESH}@${lv}`]: { note: 'mức' } })
+  const split = structuredClone(back)
+  resetInside(back, FRESH)
+  delete back.resp[FRESH].ack
+  delete back.resp[FRESH].sent
+  assert.deepEqual([respOf(back, FRESH, 2).ackStatus, back.resp[`${FRESH}#2`], back.resp[`${FRESH}#1`]], ['none', undefined, { note: 'riêng' }])
+  assert.deepEqual(back.resp[`${FRESH}#3`], state.resp[`${FRESH}#3`])
+  // tách riêng một mức: chỉ tiêu chí của mức đó bị xóa xác nhận
+  split.resp[`${FRESH}@${lv === 1 ? 2 : 1}`] = { focal: 'head-HCQT' }
+  resetInside(split, `${FRESH}@${lv}`)
+  assert.equal(split.resp[`${FRESH}#2`], undefined)
+  assert.ok(split.resp[FRESH].ack && split.resp[`${FRESH}@${lv === 1 ? 2 : 1}`].focal)
 })
 
 test('khoa hỗ trợ nhận hoặc từ chối kèm lý do, không chặn khoa chủ trì', async () => {
@@ -341,18 +456,40 @@ test('hôm nay tính theo giờ Việt Nam, kể cả từ 0 đến 7 giờ sán
 
 test('việc khắc phục luôn có hạn chưa qua; việc không có hạn thì không báo sắp đến hạn', () => {
   const s = initialState()
-  const at = (due, plan) => fixDue({ ...s, assessments: { [s.activeRoundId]: { '1.1.1#1': { due } } }, work: { '1.1.1#1': { due: plan } } }, '1.1.1', 1)
+  const at = (due, plan, risk) => fixDue({ ...s, assessments: { [s.activeRoundId]: { '1.1.1#1': { due, ...risk } } }, work: { '1.1.1#1': { due: plan } } }, '1.1.1', 1)
   const next = shiftDay(todayISO(), 30)
   assert.deepEqual([at('2999-01-02', '2999-01-01'), at('2020-01-01', '2999-01-01'), at(undefined, '2020-01-01'), at('', '2020-01-01')], ['2999-01-02', '2999-01-01', next, next])
+  // nguy cơ Cao: kế hoạch xa thì còn 30 ngày; hạn đề xuất hoặc kế hoạch sớm hơn thì giữ
+  const high = { freq: 5, impact: 5 }
+  assert.deepEqual([at('', '2999-01-01', high), at('2999-01-02', '2999-01-01', high), at('', todayISO(), high), at('', '2999-01-01', { freq: 1, impact: 1 })], [next, next, todayISO(), '2999-01-01'])
+  // Rất cao thì hạn đề xuất cũng không quá 30 ngày; Cao thì giữ hạn khoa đề xuất
+  assert.equal(riskOf(3, 4), 'cao')
+  assert.equal(at('2999-01-02', '2999-01-01', { freq: 3, impact: 4 }), '2999-01-02')
   const me = { id: 'x', role: 'member', unitId: 'HCQT' }
   const alerts = (due) => alertsFor({ ...s, people: [...s.people, me], tasks: [{ id: 't', title: 'Việc', assigneeId: 'x', status: 'todo', due }] }, me).filter((a) => a.text.includes('Việc')).length
   assert.deepEqual([alerts(''), alerts(todayISO())], [0, 1])
+  // đã nộp, chờ nghiệm thu thì người làm, người theo dõi không bị nhắc hạn nữa
+  const late = (status) => alertsFor({ ...s, people: [...s.people, me], tasks: [{ id: 't', title: 'Việc', assigneeId: 'x', status, due: '2020-01-01' }, { id: 'k', parentId: 'm', title: 'Con', assigneeId: 'y', trackerId: 'x', status, due: '2020-01-01' }] }, me).filter((a) => /quá hạn/i.test(a.text)).length
+  assert.deepEqual([late('doing'), late('review')], [2, 0])
+})
+
+test('việc khắc phục: người phụ trách đã xóa thì về đầu mối, đầu mối cũng đã xóa thì để trống', () => {
+  const s = { ...initialState(), activeRoundId: 'r-nen' }
+  s.people.push({ id: 'pt', unitId: 'HCQT', role: 'member' }, { id: 'dm', unitId: 'HCQT', role: 'member' })
+  s.assessments['r-nen'] = { '1.1.1#1': { result: 'khongdat', ownerId: 'pt' } }
+  s.resp['1.1.1'] = { ...s.resp['1.1.1'], focal: 'dm' }
+  const owner = (...gone) => fixOwner({ ...s, people: s.people.filter((p) => !gone.includes(p.id)) }, '1.1.1', 1)
+  assert.deepEqual([owner(), owner('pt'), owner('pt', 'dm')], ['pt', 'dm', undefined])
 })
 
 test('nộp kết quả: đường dẫn sai thì phải sửa hoặc gỡ', () => {
   const link = (url) => reportBlock({ result: 'Xong', proofs: [{ type: 'link', url }] })
   assert.deepEqual([link('javascript:alert(1)'), link('drive.google.com/x'), link('')], [BAD_LINK, null, null])
   assert.match(reportBlock({ result: '', proofs: [] }), /Nhập kết quả/)
+  // ghi tên mà chưa có địa chỉ thì chưa phải minh chứng, kể cả khi nộp nhanh, kéo thẻ
+  const named = { result: '', proofs: [{ type: 'link', title: 'Biên bản', url: '' }] }
+  assert.equal(reportBlock(named), BAD_LINK)
+  assert.match(submitBlock([], { id: 'm', report: named }, 'review'), /đường dẫn/)
 })
 
 test('hạn nhận phân công: 3 ngày làm việc từ lúc gửi, quá hạn thì báo Phòng QLCL', () => {
@@ -381,7 +518,8 @@ test('công việc: người làm cập nhật tiến độ, không tự nghiệ
   assert.equal(await v1({ ...kid, status: 'done' }), 403)
   assert.equal(await v1({ ...kid, checklist: [] }), 403)
   // nộp việc con kéo nhiệm vụ cấp trên sang "đang làm"
-  const sent = { ...kid, status: 'review', checklist: [{ ...kid.checklist[0], done: true }] }
+  assert.equal(await v1({ ...kid, status: 'review', report: { work: 'Đã làm', result: ' ' } }), 400) // nộp phải có kết quả hoặc minh chứng
+  const sent = { ...kid, status: 'review', report: { result: 'Xong' }, checklist: [{ ...kid.checklist[0], done: true }] }
   assert.equal((await change(nv, { ...add('tasks', 't2', sent), version: 1 }, { ...add('tasks', 't1', { ...head, status: 'doing' }), version: 1 })).status, 200)
   // còn việc con chưa xong thì chưa đóng được, kể cả quản trị
   assert.equal((await change(admin, { ...add('tasks', 't1', { ...head, status: 'done' }), version: 2 })).status, 400)
@@ -389,8 +527,84 @@ test('công việc: người làm cập nhật tiến độ, không tự nghiệ
   // cây công việc không thành vòng lặp
   assert.equal((await change(admin, { ...add('tasks', 't1', { ...head, parentId: 't2' }), version: 2 })).status, 400)
 
-  assert.equal((await change(admin, { ...add('tasks', 't1', null), version: 2 }, { ...add('tasks', 't2', null), version: 2 })).status, 200)
+  // đã nghiệm thu: người làm không tự mở lại; người giao mở lại được, trừ khi nhiệm vụ cấp trên đã đóng
+  const set = async (who, id, data) => {
+    const all = (await admin('GET', '/api/state')).body
+    return (await change(who, { ...add('tasks', id, { ...all.state.tasks.find((t) => t.id === id), ...data }), version: all.versions[`tasks/${id}`] })).status
+  }
+  assert.equal(await set(hcqt, 't2', { status: 'done' }), 200)
+  assert.equal(await set(nv, 't2', { status: 'doing' }), 403)
+  assert.equal(await set(hcqt, 't2', { status: 'doing' }), 200)
+  assert.equal(await set(hcqt, 't2', { status: 'done' }), 200)
+  assert.equal(await set(admin, 't1', { status: 'done' }), 200)
+  assert.equal(await set(hcqt, 't2', { status: 'doing' }), 400)
+  const v = (await admin('GET', '/api/state')).body.versions
+  assert.equal((await change(admin, { ...add('tasks', 't1', null), version: v['tasks/t1'] }, { ...add('tasks', 't2', null), version: v['tasks/t2'] })).status, 200)
   assert.equal((await admin('GET', '/api/state')).body.state.tasks.length, 0)
+})
+
+test('công việc: Phòng QLCL không tự nghiệm thu, mở lại việc người khác giao cho mình; việc tự giao thì được', async () => {
+  const put = (t) => pool.query("insert into records (collection, id, data) values ('tasks', 'tq', $1) on conflict (collection, id) do update set data = excluded.data, version = records.version + 1", [t])
+  const set = async (data) => {
+    const all = (await admin('GET', '/api/state')).body
+    return (await change(admin, { ...add('tasks', 'tq', { ...all.state.tasks.find((t) => t.id === 'tq'), ...data }), version: all.versions['tasks/tq'] })).status
+  }
+  const t = { id: 'tq', title: 'Việc của phòng', createdBy: 'u-gd', assigneeId: 'head-QLCL', unitId: 'QLCL', status: 'doing', checklist: [], report: { result: 'Xong' } }
+  await put(t)
+  assert.equal(await set({ due: '2030-01-01' }), 403)
+  assert.equal(await set({ status: 'review' }), 200)
+  assert.equal(await set({ status: 'done' }), 403)
+  await put({ ...t, status: 'done' })
+  assert.equal(await set({ status: 'doing' }), 403)
+  // phòng chỉ có một người: Ban Giám đốc, hoặc người khác của phòng nghiệm thu thay
+  assert.deepEqual(['u-gd', 'u-hoa', 'ql2'].map((id) => canCloseTask({ id, role: id === 'ql2' ? 'admin' : 'leader' }, t)), [true, true, true])
+  await put({ ...t, createdBy: 'head-QLCL' })
+  assert.equal(await set({ status: 'done' }), 200)
+  await pool.query("delete from records where collection = 'tasks' and id = 'tq'")
+})
+
+test('công việc: trao đổi, lịch sử chỉ thêm dòng của mình; không bỏ phần khắc phục; ngày bắt đầu không sau hạn', async () => {
+  const at = '2027-01-02T01:00:00.000Z'
+  const say = (id, by, text = 'x') => ({ id, at, by, text })
+  const t = { id: 'tc', title: 'Khắc phục', createdBy: 'head-HCQT', assigneeId: 'nv1', unitId: 'HCQT', status: 'doing', checklist: [], capa: { cause: 'a' }, start: '2027-01-02', due: '2027-02-01', comments: [say('c1', 'head-HCQT')], history: [{ at, by: 'head-HCQT', status: 'doing' }], returned: { at, by: 'head-HCQT', text: 'Làm thêm' }, remind: { at, by: 'head-HCQT', text: 'Nhanh lên' } }
+  const put = async (call, patch) => {
+    const { state, versions } = (await admin('GET', '/api/state')).body
+    return (await change(call, { ...add('tasks', 'tc', { ...(state.tasks.find((x) => x.id === 'tc') || t), ...patch }), version: versions['tasks/tc'] })).status
+  }
+  assert.equal(await put(hcqt, { start: '2027-03-01' }), 400)
+  assert.equal(await put(hcqt, { comments: [say('c1', 'head-QLCL')] }), 403)
+  assert.equal(await put(hcqt, {}), 200)
+  const mine = say('c2', 'nv1')
+  const wrong = [{ comments: [] }, { comments: [say('c1', 'head-HCQT', 'sửa lời')] }, { comments: [...t.comments, say('c2', 'head-HCQT')] }, { history: [] }, { history: [...t.history, { at, by: 'head-HCQT', status: 'done' }] }, { returned: undefined }, { returned: { at, by: 'head-HCQT', text: 'khác' } }]
+  for (const patch of wrong) assert.equal(await put(nv, patch), 403, JSON.stringify(patch))
+  assert.equal(await put(admin, { comments: [] }), 403) // quản trị cũng không sửa lời người khác
+  assert.equal(await put(nv, { comments: [...t.comments, mine], remind: undefined }), 200)
+  assert.equal(await put(nv, { capa: undefined }), 400)
+  assert.equal(await put(nv, { start: '2027-03-01' }), 400)
+  const proofs = [{ id: 'p', type: 'note', title: 'Biên bản' }]
+  const sent = { status: 'review', returned: undefined, history: [...t.history, { at, by: 'nv1', status: 'review' }] }
+  assert.equal(await put(nv, sent), 400)
+  assert.equal(await put(nv, { ...sent, report: { proofs } }), 200)
+  assert.equal(await put(nv, { report: { proofs: [] } }), 400) // đã nộp thì không xóa trắng báo cáo
+  // việc cũ có ngày bắt đầu sau hạn vẫn sửa được phần khác
+  await pool.query(`update records set data = data || '{"start":"2027-09-01"}' where collection = 'tasks' and id = 'tc'`)
+  assert.equal(await put(hcqt, { title: 'Khắc phục lỗi' }), 200)
+  assert.equal(await put(hcqt, null), 200)
+  await pool.query(`delete from records where collection = 'tasks' and id = 'tc'`)
+})
+
+test('giao việc từ tiêu chuẩn khoa chủ trì: trong khoa, hoặc đúng người phụ trách ghi ở tiêu chí', async () => {
+  const give = (call, by, assigneeId, no = 5) => change(call, add('tasks', 'tg', { id: 'tg', title: 'Khắc phục', standardCode: '1.1.1', criteria: [no], createdBy: by, assigneeId, unitId: 'HCQT', status: 'todo', checklist: [] })).then((r) => r.status)
+  const undo = () => pool.query(`delete from records where collection = 'tasks' and id = 'tg'`)
+  assert.equal(await give(nv, 'nv1', 'u-gd'), 403)
+  assert.equal(await give(hcqt, 'head-HCQT', 'head-KHTH'), 403)
+  assert.equal(await give(nv, 'nv1', 'head-HCQT'), 200)
+  await undo()
+  await pool.query(`insert into records (collection, id, data) values ('assessments', 'r-nen/1.1.1#5', '{"result":"khongdat","ownerId":"head-KHTH"}')`)
+  assert.equal(await give(hcqt, 'head-HCQT', 'head-KHTH', 6), 403)
+  assert.equal(await give(hcqt, 'head-HCQT', 'head-KHTH'), 200)
+  await undo()
+  await pool.query(`delete from records where collection = 'assessments' and id = 'r-nen/1.1.1#5'`)
 })
 
 test('công việc: trưởng khoa phân việc của mục tiêu cho người trong khoa mình', async () => {
@@ -407,6 +621,46 @@ test('yêu cầu hỗ trợ: khoa nhận mới được nhận việc', async ()
   const accepted = { ...add('support', 's1', { ...q, status: 'accepted', assigneeId: 'head-KHTH' }), version: 1 }
   assert.equal((await change(hcqt, accepted)).status, 403)
   assert.equal((await change(khth, accepted)).status, 200)
+})
+
+test('hỗ trợ: Phòng QLCL đã yêu cầu thực hiện thì khoa không từ chối lại được', async () => {
+  const q = { id: 's-pq', code: '1.1.1', nos: [1], fromUnit: 'HCQT', toUnit: 'KHTH', content: 'Nhờ', status: 'sent', createdBy: 'head-HCQT' }
+  const put = async (call, x) => (await change(call, { ...add('support', q.id, x), version: (await admin('GET', '/api/state')).body.versions[`support/${q.id}`] })).status
+  for (const [call, x] of [[hcqt, q], [khth, { ...q, status: 'rejected', reason: 'Bận' }], [admin, { ...q, arbitrated: true }]]) assert.equal(await put(call, x), 200)
+  assert.equal(await put(khth, { ...q, status: 'rejected', reason: 'Vẫn bận', arbitrated: false }), 403)
+  assert.equal(await put(khth, { ...q, arbitrated: true, status: 'accepted', assigneeId: 'head-KHTH' }), 200)
+  assert.equal(await put(admin, null), 200)
+})
+
+test('bản ghi hỏng sẵn trong cơ sở dữ liệu không làm sập hệ thống; không ai ghi đè lên nó', async () => {
+  const bad = { id: 'hong', title: 'Việc hỏng', checklist: 'x', parentId: 'hong2', status: 'todo' }
+  await pool.query("insert into records (collection, id, data) values ('tasks', 'hong', $1), ('tasks', 'hong2', $2)", [bad, { id: 'hong2', title: 'Việc lành', status: 'todo' }])
+  try {
+    const r = await admin('GET', '/api/state')
+    assert.equal(r.status, 200)
+    assert.deepEqual(r.body.state.tasks.filter((t) => t.id.startsWith('hong')).map((t) => t.id), ['hong2'])
+    assert.equal((await change(admin, add('tasks', 'hong', { id: 'hong', title: 'Đè', createdBy: 'head-QLCL', status: 'todo' }))).status, 409)
+  } finally {
+    await pool.query("delete from records where id in ('hong', 'hong2')")
+  }
+})
+
+test('nhật ký: máy chủ tự ghi việc thật cạnh câu do giao diện gửi; khoa khác không thấy tên bản ghi', async () => {
+  const last = async (call) => (await call('GET', '/api/state')).body.state.activity[0]
+  const t = { id: 'nk1', title: 'Việc thật', createdBy: 'head-HCQT', assigneeId: 'nv1', unitId: 'HCQT', status: 'todo' }
+  const send = async (data) => (await hcqt('POST', '/api/changes', { changes: [{ ...add('tasks', 'nk1', data), version: (await admin('GET', '/api/state')).body.versions['tasks/nk1'] ?? 0 }], log: 'Chỉ xem, không sửa gì' })).status
+  assert.equal(await send(t), 200)
+  assert.deepEqual((await last(admin)).facts, [{ c: 'tasks', id: 'nk1', n: 'Việc thật', op: 'add' }])
+  assert.equal(await send({ ...t, status: 'doing', priority: 'high' }), 200)
+  assert.deepEqual((await last(admin)).facts, [{ c: 'tasks', id: 'nk1', n: 'Việc thật', s: ['todo', 'doing'], k: ['priority'] }])
+  assert.equal(await send(null), 200)
+  assert.deepEqual((await last(admin)).facts, [{ c: 'tasks', id: 'nk1', n: 'Việc thật', op: 'del' }])
+  assert.deepEqual((await last(hcqt)).facts, []) // bản ghi không còn trong phần khoa được xem
+})
+
+test('nhật ký: nhân sự ghi theo tên, không theo chức danh', () => {
+  const p = { id: 'x', name: 'Lê A', title: 'Điều dưỡng', role: 'member' }
+  assert.deepEqual(factsOf({ c: 'people', id: 'x', f: {} }, p, null), { c: 'people', id: 'x', n: 'Lê A', op: 'del' })
 })
 
 test('yêu cầu hỗ trợ và việc của nó đóng cùng nhau', async () => {
@@ -453,6 +707,15 @@ test('yêu cầu hỗ trợ và việc của nó đóng cùng nhau', async () =>
   assert.equal((await change(admin, ...['sA', 'sC'].map((id) => ({ ...add('tasks', `t-${id}`, null), version: 2 })))).status, 200)
 })
 
+test('Việc của tôi: yêu cầu bị từ chối chờ Phòng QLCL phân xử; người phối hợp chỉ theo dõi', () => {
+  const s = initialState()
+  const q = { id: 'q', code: '1.1.1', nos: [1], fromUnit: 'HCQT', toUnit: 'KHTH', content: 'Nhờ', status: 'rejected', arbitrated: false, createdBy: 'head-HCQT' }
+  const tab = (role, patch) => myWork({ ...s, support: [{ ...q, ...patch }] }, { id: 'x', role, unitId: 'QLCL' }, []).find((x) => x.key === 'q')?.tab
+  assert.deepEqual([tab('admin'), tab('admin', { arbitrated: true }), tab('leader'), tab('member')], ['approve', undefined, undefined, undefined])
+  const joined = (status) => myWork({ ...s, tasks: [{ id: 't', title: 'Việc', assigneeId: 'y', collaborators: ['x'], status }] }, { id: 'x', role: 'member', unitId: 'HCQT' }, []).find((x) => x.key === 't')?.tab
+  assert.deepEqual(['todo', 'doing', 'review', 'done'].map(joined), ['track', 'track', 'sent', 'done'])
+})
+
 test('hạn mục tiêu theo mốc Lộ trình từng mức; tiêu chuẩn không áp dụng thì không sinh việc', () => {
   const s = { ...initialState(), activeRoundId: 'r-nen' }
   const std = STANDARDS.find((x) => DEFAULT_ASSIGN[x.code].lead && [1, 2, 3].every((l) => x.criteria.some((c) => c.level === l)))
@@ -491,6 +754,8 @@ test('việc khắc phục đã xong thì không mời tạo lại, trừ khi g�
   assert.deepEqual(withoutTask(s, '1.1.1', [1, 2]), [2])
   s.dossiers['r-nen/1.1.1'].submittedAt = '2027-03-01T00:00:00.000Z'
   assert.deepEqual(withoutTask(s, '1.1.1', [1, 2]), [1, 2])
+  s.tasks = [{ ...t, status: 'doing', supportId: 's1' }] // việc hỗ trợ của khoa khác không phải việc khắc phục
+  assert.deepEqual(withoutTask(s, '1.1.1', [1]), [1])
 })
 
 test('tiêu chí đã phân hoặc đã duyệt thì không phân người nữa; Không đạt, trả lại thì phân lại được', () => {
@@ -525,7 +790,8 @@ test('nhân sự: trưởng khoa không tự nâng quyền, quản trị không 
   const edit = (call, id, patch) => change(call, { ...add('people', id, patch && { ...state.people.find((p) => p.id === id), ...patch }), version: versions[`people/${id}`] }).then((r) => r.status)
   assert.equal(await edit(hcqt, 'head-HCQT', { role: 'admin' }), 403)
   assert.equal(await edit(hcqt, 'nv1', { role: 'admin' }), 403)
-  assert.equal(await edit(khth, 'nv1', { phone: '1' }), 403)
+  assert.equal(await edit(khth, 'nv1', { phone: '113' }), 403)
+  for (const x of [{ phone: '09ab' }, { phone: '1' }, { email: 'an@benhvien' }, { email: 'an benhvien.vn' }]) assert.equal(await edit(hcqt, 'nv1', x), 400, JSON.stringify(x))
   assert.equal(await edit(nv, 'nv1', { role: 'manager' }), 403)
   assert.equal(await edit(admin, 'head-QLCL', null), 400)
   assert.equal(await edit(hcqt, 'nv1', { role: 'teamlead' }), 200)
@@ -568,6 +834,23 @@ test('quy tắc chấm và xếp mức theo TCCS mục 5', () => {
   const doc = { id: 'd', status: 'draft', number: '', issuedAt: '' }
   assert.equal(passBlock({ method: 'vanban', docIds: ['d'] }, [doc]), null) // có gắn văn bản là đủ, không đòi ban hành, số hiệu
   assert.equal(passBlock({ method: 'vanban' }, [doc]).result, null) // chưa gắn văn bản thì chưa kết luận
+  // số mẫu đạt lớn hơn số đã kiểm thì không ghi Đạt được
+  assert.equal(passBlock({ sampleOk: 12, sampleTotal: 10 }, []).result, null)
+  assert.equal(passBlock({ sampleOk: 10, sampleTotal: 10 }, []), null)
+  // khoảng trống máy tự ghi đi theo số mẫu, người dùng tự viết thì giữ
+  const few = settle({ result: 'dat', sampleOk: 8, sampleTotal: 100 }, [])
+  const gap = (more) => settle({ ...few, ...more }, []).gap
+  assert.match(few.gap, /8\/100 mẫu/)
+  assert.match(gap({ sampleOk: 2, sampleTotal: 3 }), /2\/3 mẫu/)
+  assert.equal(gap({ sampleOk: 90 }), '')
+  assert.equal(gap({ sampleOk: 2, gap: 'Mới có 8/100 mẫu đáp ứng vì thiếu người' }), 'Mới có 8/100 mẫu đáp ứng vì thiếu người')
+  // câu báo trước khi mất kết quả Đạt
+  const now = { result: 'dat', method: 'quansat' }
+  assert.match(dropText(now, { ...now, method: 'tuanthu' }, []), /chưa chấm/)
+  assert.match(dropText(now, { ...now, sampleOk: 8, sampleTotal: 100 }, []), /Không đạt/)
+  assert.equal(dropText(now, { ...now, sampleOk: 90, sampleTotal: 100 }, []), null)
+  assert.equal(dropText(now, { ...now, method: 'tuanthu', result: null }, []), null) // người dùng tự bỏ chấm
+  assert.deepEqual([39 / 49, 0.8, 0.29, 1, 1 / 3].map(rateText), ['79.5%', '80%', '29%', '100%', '33.3%']) // không làm tròn lên ngưỡng
 
   // 20 tiêu chí Mức 1 có 19 Đạt, 1 Không đạt
   const std = { code: 'X', criteria: Array.from({ length: 20 }, (_, i) => ({ no: i + 1, level: 1 })) }
@@ -643,6 +926,8 @@ test('tập huấn: đếm người đã dự, mỗi người một lần', () =
   s.milestones.find((m) => m.id === 'm2').sessions = [{ id: 'b1', people: ['head-HCQT', 'u-gd', 'da-xoa'] }, { id: 'b2', people: ['head-HCQT', 'head-KHTH', 'qt'] }]
   const { done, total } = milestoneStats(s).m2
   assert.deepEqual([before.done, done, total], [0, 2, before.total])
+  const held = (date) => milestoneStats({ ...s, milestones: s.milestones.map((m) => (m.id === 'm2' ? { ...m, sessions: [{ id: 'b', date, people: ['head-HCQT'] }] } : m)) }).m2.done
+  assert.deepEqual([held(todayISO()), held(shiftDay(todayISO(), 1))], [1, 0]) // buổi chưa diễn ra thì chưa tính
 })
 
 test('văn bản còn thiếu: tiêu chí Mức 1 Không đạt, đến khi có văn bản ban hành đủ số và ngày', () => {
@@ -656,6 +941,12 @@ test('văn bản còn thiếu: tiêu chí Mức 1 Không đạt, đến khi có 
   assert.deepEqual(status({ status: 'issued' }), [['1.1.6#1', 'draft']]) // chưa có số hiệu, ngày ban hành
   assert.deepEqual(status({ status: 'issued', number: '1/QĐ', issuedAt: '2027-05-01' }), [['1.1.6#1', 'issued']])
   assert.deepEqual(status({ status: 'expired' }), [['1.1.6#1', 'none']])
+})
+
+test('hạn rà soát tính sẵn: 2 năm sau ngày ban hành, năm đang gõ dở thì chưa tính', () => {
+  assert.deepEqual(['', '0002-10-05', '0202-10-05', '2026-10-05', '2024-02-29'].map(reviewDate), ['', '', '', '2028-10-05', '2026-02-28'])
+  assert.deepEqual(docIssues({ status: 'issued', reviewAt: '4-10-05' }), ['Hạn rà soát sai']) // bản cũ lưu hỏng
+  assert.deepEqual(docIssues({ status: 'issued', reviewAt: '2020-10-05' }), ['Quá hạn rà soát'])
 })
 
 test('tiêu chuẩn tách cho nhiều khoa: kết quả và văn bản còn thiếu tính cho khoa chủ trì từng tiêu chí', () => {
@@ -701,11 +992,34 @@ test('Phòng QLCL thẩm định cả tiêu chuẩn phòng chủ trì, trừ ng�
   assert.equal(spreadReviews(s, [code], ['head-QLCL', 'ql2'])[code], 'ql2')
 })
 
+test('thẩm định viên đã xóa hoặc là quản trị hệ thống: Phòng QLCL được nhắc phân công lại', () => {
+  const s = { ...initialState(), activeRoundId: 'r-nen' }
+  s.rounds.find((r) => r.id === 'r-nen').status = 'open'
+  s.people.push({ id: 'sys', role: 'sysadmin', unitId: 'QLCL' }, { id: 'tdv', role: 'member', unitId: 'KHTH' })
+  const me = s.people.find((p) => p.id === 'head-QLCL')
+  const code = STANDARDS.find((x) => DEFAULT_ASSIGN[x.code].lead === 'HCQT').code
+  const told = (reviewerId, status) => {
+    s.dossiers = { [`r-nen/${code}`]: { status, reviewerId, submittedBy: 'head-HCQT', history: [] } }
+    return [myWork(s, me, []).some((x) => x.code === code && x.act === 'Phân công'), alertsFor(s, me).some((n) => /phân công (thẩm định|lại)/.test(n.text))]
+  }
+  for (const status of ['submitted', 'reviewing']) assert.deepEqual([told('tdv', status), told('da-xoa', status), told('sys', status)], [[false, false], [true, true], [true, true]], status)
+  assert.match(dossierBlock(s, code, 'assign', { reviewerId: 'sys' }), /không thẩm định/)
+})
+
 test('chỉ số: mục tiêu hai chiều, lần đo mới nhất', () => {
   assert.deepEqual([metricOk({ value: '82,5', target: '80' }), metricOk({ value: '45', target: '30', better: 'low' }), metricOk({ value: '45' })], [true, false, null])
   const m = { name: 'Vệ sinh tay', unitId: 'KSNK' }
   assert.deepEqual(latestMetrics([{ ...m, period: '2028-01' }, { ...m, name: 'vệ sinh tay ', period: '2028-02' }]).map((x) => x.period), ['2028-02'])
   assert.deepEqual([nextPeriod('2027-12'), nextPeriod('2028-01')], ['2028-01', '2028-02'])
+  // nhập trùng kỳ: báo trùng, chỉ tính bản nhập sau (đứng trước)
+  const twins = [{ ...m, id: 'b', period: '2028-01' }, { ...m, id: 'a', period: '2028-01' }]
+  assert.deepEqual([latestMetrics(twins).map((x) => x.id), twinMetric(twins, twins[0]).id, !!twinMetric(twins, { ...m, period: '2028-02' }), !!twinMetric([{ ...m, id: 'a', period: '' }], { ...m, period: '' })], [['b'], 'a', false, false])
+})
+
+test('số liệu viết kiểu Việt Nam: dấu chấm ngăn nghìn, dấu phẩy thập phân', () => {
+  const is = (value, target) => metricOk({ value, target }) && metricOk({ value, target, better: 'low' }) // vừa ≥ vừa ≤ là bằng nhau
+  for (const [value, same] of [['1.500', '1500'], ['1.234,5', '1234,5'], ['2.026.000', '2026000'], ['78.5', '78,5'], ['78,500', '78.5'], ['0.125', '0,125'], ['12.50', '12,5'], ['1000.5', '1000,5']]) assert.ok(is(value, same), value)
+  for (const value of ['1,234.5', '1.50.000', '1.500.5', '12.3456.789', '-3', '', 'Đạt']) assert.deepEqual(metricIssues({ value, source: 'HIS', unitId: 'X', period: '2027-01' }), ['Sai định dạng số'], value)
 })
 
 test('hồ sơ, kỳ đánh giá, xác nhận hiệu quả: không ai tự duyệt việc của mình', async () => {
@@ -720,6 +1034,7 @@ test('hồ sơ, kỳ đánh giá, xác nhận hiệu quả: không ai tự duy�
 
   // Đạt phải đúng quy tắc, kể cả quản trị ghi
   assert.equal(await put(admin, 'assessments', aid(2), { result: 'dat', method: 'tuanthu', sampleOk: 7, sampleTotal: 10 }), 400)
+  assert.equal(await put(admin, 'assessments', aid(2), { result: 'dat', method: 'tuanthu', sampleOk: 12, sampleTotal: 10 }), 400)
 
   // hồ sơ: chỉ gửi được khi đủ
   const did = `r-nen/${code}`
@@ -733,6 +1048,7 @@ test('hồ sơ, kỳ đánh giá, xác nhận hiệu quả: không ai tự duy�
   assert.equal(await act(hcqt, 'head-HCQT', 'submit'), 200)
   assert.equal(await put(hcqt, 'assessments', aid(2), { result: 'khongdat' }), 403) // đã khóa
   assert.equal(await act(admin, 'head-QLCL', 'assign', { reviewerId: 'head-HCQT' }), 400)
+  assert.match(dossierBlock((await load()).state, code, 'assign', { reviewerId: 'nv1' }, 'r-nen'), /khoa chủ trì không thẩm định/) // cùng khoa, dù không tự làm
   assert.equal(await act(admin, 'head-QLCL', 'assign', { reviewerId: 'u-gd' }), 400) // lãnh đạo chỉ phê duyệt
   assert.equal(await act(boss, 'u-gd', 'start'), 403)
   assert.equal(await act(admin, 'head-QLCL', 'assign', { reviewerId: 'head-KHTH' }), 200)
@@ -762,6 +1078,7 @@ test('hồ sơ, kỳ đánh giá, xác nhận hiệu quả: không ai tự duy�
   assert.equal(await act(boss, 'u-gd', 'approve', {}), 400)
   assert.equal(await act(boss, 'u-gd', 'approve', { note: 'QĐ' }), 200)
   assert.equal((await load()).state.dossiers[did].version, 2)
+  assert.equal(await put(admin, 'dossiers', did, null), 403) // hồ sơ chỉ xóa theo kỳ
   assert.equal(await act(boss, 'u-gd', 'fix', { fixes: { 2: false }, note: 'Chờ kinh phí' }), 200) // đổi quyết định sau phê duyệt
   // mở lại, gửi lại thì phải quyết định lại
   assert.equal(await act(boss, 'u-gd', 'reopen', { note: 'Rà soát' }), 200)
@@ -775,6 +1092,9 @@ test('hồ sơ, kỳ đánh giá, xác nhận hiệu quả: không ai tự duy�
   assert.equal(await put(admin, 'rounds', 'r3', { ...r3, status: 'open' }), 400) // thiếu căn cứ mở
   assert.equal(await put(hcqt, 'rounds', 'r3', r3), 403)
   for (const bad of [{ pass: { 1: 0 } }, { pass: { 1: 101 } }, { pass: { 1: '90' } }, { pass: { 4: 80 } }, { fail: { 1: -1 } }, { fail: { 1: 101 } }, { fail: { 1: '5' } }, { target: 4 }]) assert.equal(await put(admin, 'rounds', 'r3', { ...r3, ...bad }), 400)
+  assert.equal(await put(admin, 'rounds', 'r3', { ...r3, target: 1, pass: { 3: 'x' } }), 400)
+  assert.equal(await put(admin, 'rounds', 'r3', { ...r3, target: 1, pass: { 1: 90, 3: 0 } }), 200) // mức không đánh giá thì không xét
+  for (const bad of [{ name: ' ' }, { kind: 'la' }, { date: '2027-02-30x' }, { start: '2027-03-01', date: '2027-02-01' }]) assert.equal(await put(admin, 'rounds', 'r3', { ...r3, ...bad }), 400, JSON.stringify(bad))
   assert.equal(await put(admin, 'rounds', 'r3', { ...r3, target: 2, pass: { 1: 90 }, fail: { 1: 0 } }), 200)
   assert.equal(await put(admin, 'rounds', 'r3', step('head-QLCL', 'open')), 400)
   assert.equal(await put(hcqt, 'rounds', 'r3', step('head-HCQT', 'open', 'KH 12/KH-BV')), 403)
@@ -785,33 +1105,630 @@ test('hồ sơ, kỳ đánh giá, xác nhận hiệu quả: không ai tự duy�
   await approve(STANDARDS.map((x) => x.code).filter((c) => c !== FRESH))
   assert.equal(await put(admin, 'rounds', 'r3', { ...r3, status: 'closed' }), 400)
   await approve([FRESH])
+  // đã duyệt ở Mức 1 rồi nâng mức: tiêu chí Mức 2, 3 chưa có kết quả thì chưa chốt được, kể cả nâng mức ngay lúc chốt
+  await gradeAll('r3', (c) => c.level === 1)
+  const shut = async (patch) => (await change(admin, { ...add('rounds', 'r3', { ...r3, status: 'closed', ...patch }), version: (await load()).versions['rounds/r3'] })).body.error
+  assert.match(await shut({}), /^112 hồ sơ đã duyệt còn tiêu chí chưa có kết quả/)
+  await gradeAll('r3', (c) => c.level > 1)
+  const last = STD_BY_CODE[FRESH].criteria.findLast((c) => c.level === 3).no
+  await pool.query(`update records set data = '{"result":"kad"}' where id = $1`, [`r3/${FRESH}#${last}`])
+  assert.match(await shut({}), new RegExp(`^1 hồ sơ đã duyệt .*\\(${FRESH}\\)`))
+  assert.equal(await put(admin, 'rounds', 'r3', { ...step('head-QLCL', 'open', 'KH 12/KH-BV'), target: 2 }), 200)
+  assert.match(await shut({ target: 3 }), /^1 hồ sơ đã duyệt/)
+  // lúc gửi có kết quả Không áp dụng của bản cũ thì không tính là thiếu
+  await pool.query(`update records set data = $2 where id = $1`, [`r3/${FRESH}`, { status: 'approved', history: [{ status: 'submitted', results: { [last]: 'kad' } }, { status: 'approved' }] }])
   assert.equal(await put(admin, 'rounds', 'r3', { ...r3, status: 'closed' }), 200)
-  await pool.query(`delete from records where collection = 'dossiers' and id like 'r3/%'`)
+  await pool.query(`delete from records where collection in ('dossiers', 'assessments') and id like 'r3/%'`)
+  // kỳ đã chốt chỉ mở lại được, không sửa kèm gì
+  for (const patch of [{ target: 1 }, { pass: { 1: 50 } }, { date: '2027-12-31' }, { name: 'Khác' }, { status: 'draft' }]) assert.equal(await put(admin, 'rounds', 'r3', { ...r3, status: 'closed', ...patch }), 403, JSON.stringify(patch))
+  assert.equal(await put(admin, 'rounds', 'r3', { ...step('head-QLCL', 'open', 'QĐ mở lại'), target: 1 }), 403)
   assert.equal(await put(admin, 'rounds', 'r3', { ...r3, status: 'open' }), 400)
   assert.equal(await put(admin, 'rounds', 'r3', step('head-QLCL', 'open', 'QĐ mở lại')), 200)
 
   // hiệu quả cải tiến
   const t = { id: 'cp', title: 'Khắc phục', createdBy: 'head-QLCL', assigneeId: 'head-HCQT', unitId: 'HCQT', status: 'done', progress: 100, capa: { cause: 'a' } }
   const effect = (by, value) => ({ ...t, capa: { ...t.capa, effects: [{ id: 'e1', ok: true, value, by, at }] } })
-  assert.equal(await put(admin, 'tasks', 'cp', t), 200)
+  // thiếu minh chứng thì không nộp, không đóng được, để khỏi kẹt ở bước xác nhận hiệu quả
+  const doing = { ...t, id: 'cp0', status: 'doing', report: { result: 'Đã làm' } }
+  assert.equal(await put(admin, 'tasks', 'cp0', doing), 200)
+  assert.equal(await put(hcqt, 'tasks', 'cp0', { ...doing, status: 'review' }), 400)
+  assert.equal(await put(admin, 'tasks', 'cp0', { ...doing, status: 'done' }), 400)
+  assert.equal(await put(hcqt, 'tasks', 'cp0', { ...doing, status: 'review', report: { proofs: [{ id: 'p0', type: 'note', title: 'Biên bản' }] } }), 200)
+  // minh chứng của người được phân công bên dưới cũng tính
+  const sub = { id: 'c1', parentId: 'm', status: 'done', report: { proofs: [{ id: 'p' }] } }
+  assert.equal(closeBlock([sub], { id: 'm', capa: {} }, 'review'), null)
+  assert.match(closeBlock([{ ...sub, report: null }], { id: 'm', capa: {} }, 'review'), /minh chứng/)
+  assert.equal(closeBlock([], { id: 'm' }, 'review'), null) // việc thường thì không đòi
+  // nộp nhanh, kéo thẻ: phải có kết quả hoặc minh chứng, trừ việc đã chia và đã xong các việc con
+  assert.match(submitBlock([], { id: 'm' }, 'review'), /kết quả/)
+  assert.equal(submitBlock([], { id: 'm', report: { result: 'Xong' } }, 'review'), null)
+  assert.equal(submitBlock([sub], { id: 'm' }, 'review'), null)
+  assert.equal(submitBlock([], { id: 'm' }, 'doing'), null)
+  assert.equal(await put(admin, 'tasks', 'cp', t), 400) // việc mới không ghi sẵn hoàn thành
+  await pool.query("insert into records (collection, id, data) values ('tasks', 'cp', $1)", [t]) // việc cũ, trước khi đòi minh chứng
   assert.equal(await put(hcqt, 'tasks', 'cp', effect('head-HCQT', '90%')), 403)
   assert.equal(await put(admin, 'tasks', 'cp', effect('head-QLCL', '')), 400)
   assert.equal(await put(admin, 'tasks', 'cp', effect('head-QLCL', '90%')), 400) // chưa có minh chứng hoàn thành
   t.report = { proofs: [{ id: 'p1', type: 'note', title: 'Biên bản' }] }
   assert.equal(await put(admin, 'tasks', 'cp', t), 200)
+  // chưa hiệu quả thì việc phải mở lại, có nguyên nhân và hạn mới
+  const fail = (x, e) => ({ ...t, status: 'doing', due: shiftDay(todayISO(), 30), ...x, capa: { ...t.capa, effects: [{ id: 'e1', ok: false, value: '60%', note: 'Thiếu người', by: 'head-QLCL', at, ...e }] } })
+  for (const [x, e] of [[{ status: 'done' }], [{ due: '' }], [{ due: '2020-01-01' }], [{}, { note: ' ' }]]) assert.equal(await put(admin, 'tasks', 'cp', fail(x, e)), 400, JSON.stringify([x, e]))
   assert.equal(await put(admin, 'tasks', 'cp', effect('head-QLCL', '90%')), 200)
 
   // báo cáo đã chốt chỉ nhận thêm ý kiến của lãnh đạo; số liệu sai kỳ chưa xác nhận được
-  const rep = { id: 'b1', name: 'Quý I', opinions: [], summary: { dat: 1 } }
+  const rep = { id: 'b1', name: 'Quý I', opinions: [], blockers: [], summary: { hospital: 'thieu', totals: { total: 1, dat: 1, khongdat: 0, chua: 0 } } }
   assert.equal(await put(hcqt, 'reports', 'b1', rep), 403)
+  assert.equal(await put(admin, 'reports', 'b1', { ...rep, roundId: 'r-phanloai' }), 400) // đợt phân loại không có số liệu để chốt
   assert.equal(await put(admin, 'reports', 'b1', rep), 200)
-  assert.equal(await put(admin, 'reports', 'b1', { ...rep, summary: { dat: 9 } }), 400)
+  assert.equal(await put(admin, 'reports', 'b1', { ...rep, summary: { ...rep.summary, approved: 9 } }), 400)
   assert.equal(await put(boss, 'reports', 'b1', { ...rep, opinions: [{ id: 'o1', text: 'Đẩy nhanh', by: 'u-gd', at }] }), 200)
   const m = { id: 'm1', name: 'Tuân thủ', value: '82,5', source: 'HIS', unitId: 'HCQT', period: '2025-01', roundId: 'r-nen', createdBy: 'head-HCQT' }
   const confirmed = { by: 'head-HCQT', at }
   assert.equal(await put(hcqt, 'metrics', 'm1', m), 200)
   assert.equal(await put(hcqt, 'metrics', 'm1', { ...m, confirmed }), 400)
   assert.equal(await put(hcqt, 'metrics', 'm1', { ...m, period: '2027-02', confirmed }), 200)
+})
+
+test('việc khắc phục Giám đốc giao: trưởng khoa không xóa, không đổi hạn; người làm việc con không xác nhận hiệu quả', async () => {
+  const boss = await client('giamdoc')
+  const put = async (call, id, x) => (await change(call, { ...add('tasks', id, x), version: (await admin('GET', '/api/state')).body.versions[`tasks/${id}`] })).status
+  const t = { id: 'gd1', title: 'Khắc phục', createdBy: 'u-gd', assigneeId: 'nv1', unitId: 'HCQT', status: 'doing', due: shiftDay(todayISO(), 20), capa: { cause: 'a' } }
+  assert.equal(await put(boss, 'gd1', t), 200)
+  assert.equal(await put(hcqt, 'gd1', { ...t, due: shiftDay(todayISO(), 60) }), 403)
+  assert.equal(await put(hcqt, 'gd1', null), 403)
+  assert.equal(await put(hcqt, 'gd1', { ...t, priority: 'high' }), 200)
+  assert.equal(await put(boss, 'gd1', { ...t, due: shiftDay(todayISO(), 60) }), 200)
+  assert.equal(await put(boss, 'gd1', null), 200)
+  // nguy cơ Rất cao: không đặt được hạn quá 30 ngày
+  const { state } = (await admin('GET', '/api/state')).body
+  const risky = { ...state, assessments: { ...state.assessments, [state.activeRoundId]: { '1.1.1#1': { freq: 5, impact: 5 } } } }
+  const limit = (days) => fixLimitBlock(risky, { standardCode: '1.1.1', criteria: [1], capa: {}, due: shiftDay(todayISO(), days) })
+  assert.equal(limit(30), null)
+  assert.match(limit(31), /30 ngày/)
+
+  const done = { ...t, status: 'done' }
+  const kid = { id: 'con', parentId: 'gd1', assigneeId: 'head-QLCL' }
+  const qlcl = { id: 'head-QLCL', role: 'admin', unitId: 'QLCL' }
+  assert.deepEqual([canConfirmEffect([done], qlcl, done), canConfirmEffect([done, kid], qlcl, done)], [true, false])
+})
+
+test('quy trình tự thiết kế: chỉ ra chỗ làm hồ sơ bị kẹt', () => {
+  assert.deepEqual(flowIssues(sampleFlow()), [])
+  assert.deepEqual([flowShape(fixFlow()), flowIssues(fixFlow())], [null, []])
+  assert.ok(flowShape({ ...fixFlow(), steps: fixFlow().steps.map((x) => ({ ...x, fix: 'la' })) }))
+  const bad = (fn) => {
+    const f = sampleFlow()
+    fn(f)
+    return flowIssues(f).map((x) => x.text).join('; ')
+  }
+  assert.match(flowIssues(blankFlow())[0].text, /đúng một lối ra/)
+  assert.match(bad((f) => (f.steps[1].actors = [])), /chưa có người làm/)
+  assert.match(bad((f) => (f.steps[1].actors = ['khoa'])), /cần cho phép người đã làm hồ sơ/)
+  assert.match(bad((f) => (f.steps[1].fix = 'decide')), /phải có Ban Giám đốc/) // Phòng QLCL không quyết định khắc phục
+  assert.match(bad((f) => (f.steps[1].fix = 'done')), /chưa có bước nào quyết định khắc phục/)
+  assert.match(bad((f) => Object.assign(f.steps[1], { fix: 'done', actors: [], doers: ['qlcl'] })), /phải có người duyệt/)
+  assert.match(bad((f) => (f.links = f.links.filter((l) => l.id !== 'duyet'))), /không có đường đến/)
+  assert.match(bad((f) => (f.links = f.links.filter((l) => l.id !== 'trinh'))), /Chưa có mũi tên đi đến "Phê duyệt"/)
+  assert.match(bad((f) => (f.links[0].to = 'end')), /qua ít nhất một bước/)
+  assert.match(bad((f) => (f.actors[1] = { ...f.actors[1], who: 'people', people: [] })), /chưa chọn người/)
+  // bước đầu luôn ghi khoa chủ trì gửi, dù người đó bị xóa hoặc đổi trên sơ đồ
+  const sender = (actors) => actorsOf({ ...sampleFlow(), actors }, sampleFlow().steps[0]).map((a) => a.who)
+  assert.deepEqual([sender(sampleFlow().actors), sender([]), sender([{ id: 'khoa', name: 'BGĐ', who: 'leader' }])], [['lead'], ['lead'], ['lead']])
+
+  // sắp xếp: bước xen giữa đứng trước bước nó dẫn đến dù có lối tắt, bước chưa nối đứng riêng, không thẻ nào đè nhau
+  assert.deepEqual(tidy(sampleFlow()), sampleFlow())
+  assert.deepEqual(tidy(blankFlow()).steps.map((s) => s.y), [80, 240])
+  const f = sampleFlow()
+  f.steps.push({ id: 'hd', name: 'Hội đồng', x: 0, y: 0, actors: [] }, { id: 'le', name: 'Lẻ', x: 0, y: 0, actors: [] })
+  f.links.push({ id: 'a', from: 'thamdinh', to: 'hd', label: 'a' }, { id: 'b', from: 'hd', to: 'pheduyet', label: 'b' })
+  assert.deepEqual(orderOf(f).map((s) => s.id), ['start', 'thamdinh', 'hd', 'pheduyet', 'end'])
+  assert.deepEqual(f.links.filter((l) => isBack(f, l.from, l.to)).map((l) => l.id), ['tra1', 'tra2'])
+  // có lối tắt và mũi tên trả lại bước xen giữa: vẽ theo thứ tự nào cũng ra cùng kết quả
+  f.links.push({ id: 'tra3', from: 'pheduyet', to: 'hd', label: 'c' })
+  for (let i = 0; i < f.links.length; i++) {
+    f.links.push(f.links.shift())
+    for (const links of [f.links, f.links.toReversed()]) assert.deepEqual(links.filter((l) => isBack({ ...f, links }, l.from, l.to)).map((l) => l.id).sort(), ['tra1', 'tra2', 'tra3'])
+  }
+  const at = tidy(f).steps.map((s) => `${s.x},${s.y}`)
+  assert.equal(new Set(at).size, f.steps.length)
+  assert.ok(at.includes('680,80'))
+})
+
+test('quy trình tự thiết kế: hồ sơ đi theo sơ đồ của kỳ, đúng người, đúng bước', async () => {
+  await change(admin, add('people', 'hd1', { id: 'hd1', name: 'Ủy viên', unitId: 'XN', role: 'member' }))
+  for (const [id, username] of [['hd1', 'hd1'], ['u-gd', 'giamdoc']]) assert.equal((await admin('PUT', `/api/accounts/${id}`, { username })).status, 204)
+  const [hd, boss] = [await client('hd1'), await client('giamdoc')]
+  const std = STANDARDS.filter((s) => DEFAULT_ASSIGN[s.code].lead === 'HCQT' && s.code !== FRESH).sort((a, b) => a.criteria.length - b.criteria.length)[0]
+  const { code } = std
+  const load = async (call = admin) => (await call('GET', '/api/state')).body
+  const put = async (call, collection, id, data) => (await change(call, { ...add(collection, id, data), version: (await load()).versions[`${collection}/${id}`] })).status
+
+  // gửi → Hội đồng (rẽ: đồng ý → Giám đốc; miễn duyệt → xong; trả về khoa) → Giám đốc → xong
+  const flow = {
+    actors: [
+      { id: 'khoa', name: 'Khoa', who: 'lead', x: 1, y: 1 },
+      { id: 'hoidong', name: 'Hội đồng', who: 'people', people: ['hd1', 'head-HCQT'], x: 1, y: 1 },
+      { id: 'gd', name: 'Giám đốc', who: 'leader', x: 1, y: 1 },
+    ],
+    steps: [
+      { id: 'start', name: 'Gửi', x: 1, y: 1, actors: ['khoa'] },
+      { id: 'hop', name: 'Họp', x: 1, y: 1, actors: ['hoidong'], days: 5 },
+      { id: 'ky', name: 'Ký', x: 1, y: 1, actors: ['gd'] },
+      { id: 'end', name: 'Xong', x: 1, y: 1, actors: [] },
+    ],
+    links: [
+      { id: 'a', from: 'start', to: 'hop', label: 'Gửi' },
+      { id: 'b', from: 'hop', to: 'ky', label: 'Đồng ý' },
+      { id: 'c', from: 'hop', to: 'end', label: 'Miễn duyệt', note: true },
+      { id: 'd', from: 'hop', to: 'start', label: 'Trả về' },
+      { id: 'e', from: 'ky', to: 'end', label: 'Ký duyệt' },
+      { id: 'f', from: 'ky', to: 'hop', label: 'Họp lại' },
+    ],
+  }
+  const draft = { id: 'rf', name: 'Kỳ riêng', status: 'draft', history: [], flow }
+  const open = (f) => ({ ...draft, flow: f, status: 'open', history: [{ at: '2027-01-02', by: 'head-QLCL', status: 'open', note: 'KH' }] })
+  const broken = { ...flow, links: flow.links.slice(1) }
+  assert.equal(await put(hcqt, 'rounds', 'rf', draft), 403)
+  assert.equal(await put(admin, 'rounds', 'rf', { ...draft, flow: { ...flow, links: [{ id: 'z', from: 'start', to: 'khong-co', label: '' }] } }), 400)
+  assert.equal(await put(admin, 'rounds', 'rf', { ...draft, flow: broken }), 200) // dự thảo vẽ dở vẫn lưu được
+  assert.equal(await put(admin, 'rounds', 'rf', open(broken)), 400) // nhưng chưa mở được
+  assert.equal(await put(admin, 'rounds', 'rf', open(flow)), 200)
+
+  const did = `rf/${code}`
+  const act = async (call, u, action, payload, tweak = (x) => x) => {
+    const { state } = await load()
+    return put(call, 'dossiers', did, tweak(applyDossier({ ...state, activeRoundId: 'rf' }, { id: u }, code, action, payload)))
+  }
+  const now = async () => (await load()).state.dossiers[did]
+  const can = async (id) => {
+    const { state } = await load()
+    return dossierActions({ ...state, activeRoundId: 'rf' }, state.people.find((p) => p.id === id), code)
+  }
+  const score = (no, data) => put(hcqt, 'assessments', `rf/${code}#${no}`, { updatedBy: 'head-HCQT', ...data })
+  assert.equal(await act(hcqt, 'head-HCQT', 'submit'), 400) // chưa chấm
+  for (const c of std.criteria) assert.equal(await score(c.no, c.no === 1 ? { result: 'khongdat', gap: 'Thiếu', freq: 1, impact: 1 } : { result: 'dat', method: 'quansat', evidence: 'Biên bản' }), 200)
+  assert.equal((await load(hd)).state.dossiers[did], undefined)
+  // trang cũ gửi theo các bước mặc định thì hồ sơ sẽ kẹt nên bị chặn
+  assert.equal(await put(hcqt, 'dossiers', did, { status: 'submitted', version: 1, submittedBy: 'head-HCQT', submittedAt: 'x', history: [{ at: 'x', by: 'head-HCQT', status: 'submitted', version: 1 }] }), 400)
+  assert.equal(await act(hcqt, 'head-HCQT', 'submit', {}, (d) => ({ ...d, step: 'ky' })), 400) // nhảy bước
+  assert.equal(await act(hcqt, 'head-HCQT', 'submit'), 200)
+  const sent = await now()
+  assert.equal(sent.step, 'hop')
+  assert.equal(sent.reviewDue, shiftDay(todayISO(), 5))
+  assert.equal(await score(2, { result: 'khongdat' }), 403) // đã khóa
+
+  // đúng người của bước; người gửi có trong Hội đồng cũng không tự duyệt
+  const view = (await load(hd)).state
+  assert.ok(view.dossiers[did] && canOpen(view, view.people.find((p) => p.id === 'hd1'), '/review'))
+  assert.ok(alertsFor({ ...view, activeRoundId: 'rf' }, view.people.find((p) => p.id === 'hd1')).some((n) => n.text.includes('đến bước bạn xử lý')))
+  assert.ok(myWork({ ...view, activeRoundId: 'rf' }, view.people.find((p) => p.id === 'hd1'), []).some((x) => x.tab === 'approve' && x.code === code))
+  assert.deepEqual([await can('head-HCQT'), await can('head-QLCL'), await can('u-gd'), await can('hd1')], [[], [], [], ['go:b', 'go:c', 'go:d']])
+  assert.equal(await act(admin, 'head-QLCL', 'go:b'), 403)
+  assert.equal(await act(hcqt, 'head-HCQT', 'go:b'), 403)
+  assert.equal(await act(hd, 'hd1', 'go:e'), 403) // mũi tên của bước khác
+  assert.equal(await act(hd, 'hd1', 'go:c'), 400) // mũi tên này phải ghi ý kiến
+  assert.equal(await act(hd, 'hd1', 'go:d'), 400) // trả về khoa phải ghi nội dung
+  assert.equal(await act(hd, 'hd1', 'go:d', { issues: [{ no: 2, reason: 'Thiếu ảnh' }] }), 200)
+  assert.equal((await now()).status, 'returned')
+  assert.equal(await score(2, { result: 'dat', method: 'quansat', evidence: 'Có ảnh' }), 200) // về khoa thì mở khóa
+  assert.equal(await act(hcqt, 'head-HCQT', 'submit'), 200)
+  assert.equal((await now()).version, 2)
+  assert.equal(await act(hd, 'hd1', 'go:b'), 200)
+  assert.equal(await act(boss, 'u-gd', 'go:f'), 200) // về bước giữa, không mở khóa
+  assert.equal(await score(2, { result: 'khongdat' }), 403)
+  assert.equal(await act(hd, 'hd1', 'go:b'), 200)
+
+  // đổi sơ đồ khi kỳ đang mở: không bỏ được bước còn hồ sơ, sửa chỗ khác thì được
+  const without = { ...flow, steps: flow.steps.filter((s) => s.id !== 'ky'), links: flow.links.filter((l) => ![l.from, l.to].includes('ky')) }
+  assert.equal(await put(admin, 'rounds', 'rf', open(without)), 400)
+  const { flow: _, ...plain } = open(flow)
+  assert.equal(await put(admin, 'rounds', 'rf', plain), 400)
+  assert.equal(await put(admin, 'rounds', 'rf', open({ ...flow, steps: flow.steps.map((s) => (s.id === 'ky' ? { ...s, name: 'Giám đốc ký' } : s)) })), 200)
+  assert.equal(await act(boss, 'u-gd', 'go:e'), 200)
+  const done = await now()
+  assert.deepEqual([done.status, done.step, done.reviewDue], ['approved', undefined, undefined])
+  assert.equal(await put(admin, 'rounds', 'rf', open(without)), 200)
+
+  // chốt kỳ: mọi hồ sơ đã duyệt và tiêu chí Không đạt đã có quyết định khắc phục
+  await pool.query(`insert into records (collection, id, data) select 'dossiers', 'rf/' || c, '{"status":"approved","history":[]}' from unnest($1::text[]) c`, [STANDARDS.map((x) => x.code).filter((c) => c !== code)])
+  await gradeAll('rf')
+  const close = { ...open(without), status: 'closed' }
+  assert.equal(await put(admin, 'rounds', 'rf', close), 400)
+  assert.equal(await act(boss, 'u-gd', 'fix', { fixes: { 1: true } }), 200)
+  assert.equal(await put(admin, 'rounds', 'rf', close), 200)
+  assert.equal(await put(admin, 'rounds', 'rf', { ...close, flow }), 403) // đã chốt
+  await pool.query(`delete from records where (collection = 'rounds' and id = 'rf') or (collection in ('dossiers', 'assessments') and id like 'rf/%') or (collection = 'people' and id = 'hd1')`)
+  await pool.query(`delete from accounts where person_id = 'hd1'`)
+})
+
+test('quy trình có khắc phục: quyết định, làm, kiểm tra, chưa đạt thì làm lại, chấm lại rồi phê duyệt', async () => {
+  assert.equal((await admin('PUT', '/api/accounts/u-gd', { username: 'giamdoc2' })).status, 204)
+  const boss = await client('giamdoc2')
+  const { code, criteria } = STANDARDS.filter((s) => DEFAULT_ASSIGN[s.code].lead === 'HCQT' && s.code !== FRESH).sort((a, b) => a.criteria.length - b.criteria.length)[0]
+  const did = `rk/${code}`
+  const load = async () => (await admin('GET', '/api/state')).body
+  const put = async (call, collection, id, data) => (await change(call, { ...add(collection, id, data), version: (await load()).versions[`${collection}/${id}`] })).status
+  const act = async (call, u, action, payload) => put(call, 'dossiers', did, applyDossier({ ...(await load()).state, activeRoundId: 'rk' }, { id: u }, code, action, payload))
+  const step = async () => (await load()).state.dossiers[did].step
+  const block = async (action) => dossierBlock({ ...(await load()).state, activeRoundId: 'rk' }, code, action, { checks: ['hq'] })
+  const score = (no, data) => put(hcqt, 'assessments', `rk/${code}#${no}`, { updatedBy: 'head-HCQT', ...data })
+  const task = (status, doneAt) => pool.query("insert into records (collection, id, data) values ('tasks', 'tk', $1) on conflict (collection, id) do update set data = excluded.data, version = records.version + 1", [{ id: 'tk', title: 'Khắc phục', standardCode: code, criteria: [1], unitId: 'HCQT', assigneeId: 'head-HCQT', createdBy: 'u-gd', status, doneAt, capa: {} }])
+  await put(admin, 'rounds', 'rk', { id: 'rk', name: 'Kỳ có khắc phục', status: 'draft', history: [], flow: fixFlow() })
+  assert.equal(await put(admin, 'rounds', 'rk', { id: 'rk', name: 'Kỳ có khắc phục', status: 'open', history: [{ at: '2027-01-02', by: 'head-QLCL', status: 'open', note: 'KH' }], flow: fixFlow() }), 200)
+  for (const c of criteria) assert.equal(await score(c.no, c.no === 1 ? { result: 'khongdat', gap: 'Thiếu', freq: 1, impact: 1 } : { result: 'dat', method: 'quansat', evidence: 'Biên bản' }), 200)
+  assert.equal(await act(hcqt, 'head-HCQT', 'submit'), 200)
+  assert.equal(await act(boss, 'u-gd', 'fix', { fixes: { 1: true } }), 403) // chưa đến bước quyết định
+  assert.equal(await act(admin, 'head-QLCL', 'go:canfix', { checks: ['mc'] }), 200)
+
+  assert.equal(await act(boss, 'u-gd', 'go:giao'), 400) // chưa quyết định tiêu chí nào
+  assert.equal(await act(admin, 'head-QLCL', 'fix', { fixes: { 1: true } }), 403)
+  assert.equal(await act(boss, 'u-gd', 'fix', { fixes: { 1: true } }), 200)
+  assert.equal(await act(boss, 'u-gd', 'go:giao'), 200)
+  assert.equal(await step(), 'khacphuc')
+
+  // chưa có việc, hoặc việc còn dở thì chưa báo xong được
+  assert.match(await block('go:bao'), /chưa được giao việc/)
+  await task('doing')
+  assert.match(await block('go:bao'), /Còn 1 việc khắc phục/)
+  assert.equal(await act(hcqt, 'head-HCQT', 'go:bao'), 400)
+  await task('done', new Date().toISOString())
+  assert.equal(await act(hcqt, 'head-HCQT', 'go:bao'), 200)
+
+  // kiểm tra thấy chưa hiệu quả, việc bị mở lại: không trình duyệt được, trả về khắc phục tiếp
+  await task('doing')
+  assert.equal(await act(admin, 'head-QLCL', 'go:dat', { checks: ['hq'] }), 400)
+  assert.equal(await act(admin, 'head-QLCL', 'go:tiep'), 400) // phải ghi lý do
+  assert.equal(await act(admin, 'head-QLCL', 'go:tiep', { note: 'Chưa đạt' }), 200)
+  assert.equal(await step(), 'khacphuc')
+  await task('done', new Date().toISOString())
+  assert.equal(await act(hcqt, 'head-HCQT', 'go:bao'), 200)
+  assert.equal(await block('go:dat'), null)
+
+  // cho chấm lại: mở khóa, gửi lại thì bỏ quyết định cũ, hết Không đạt thì đi thẳng sang phê duyệt
+  assert.equal(await act(admin, 'head-QLCL', 'go:chamlai', { note: 'Đã khắc phục, chấm lại' }), 200)
+  assert.equal(await score(1, { result: 'dat', method: 'quansat', evidence: 'Biên bản sau khắc phục' }), 200)
+  assert.equal(await act(hcqt, 'head-HCQT', 'submit'), 200)
+  assert.equal((await load()).state.dossiers[did].fixes, undefined)
+  assert.equal(await act(admin, 'head-QLCL', 'go:trinh', { checks: ['mc'] }), 200)
+  assert.equal(await act(boss, 'u-gd', 'go:duyet', { note: 'Đồng ý' }), 200)
+  assert.equal((await load()).state.dossiers[did].status, 'approved')
+  await pool.query("delete from records where (collection = 'rounds' and id = 'rk') or (collection in ('dossiers', 'assessments') and id like 'rk/%') or (collection = 'tasks' and id = 'tk')")
+})
+
+test('bước quyết định khắc phục: người được giao không còn thì lãnh đạo khác quyết định, không ai bỏ qua được', () => {
+  const code = '1.1.1'
+  const flow = fixFlow()
+  flow.actors.push({ id: 'cd', name: 'Lãnh đạo chỉ đạo', who: 'people', people: ['pgd'] })
+  flow.steps.find((s) => s.id === 'quyetdinh').actors = ['cd']
+  const base = {
+    ...initialState(),
+    activeRoundId: 'r',
+    people: [{ id: 'pgd', role: 'leader' }, { id: 'gd', role: 'leader' }, { id: 'ql', role: 'admin', unitId: 'QLCL' }],
+    rounds: [{ id: 'r', status: 'open', flow }],
+    assessments: { r: { [`${code}#1`]: { result: 'khongdat' } } },
+    dossiers: { [`r/${code}`]: { status: 'reviewing', step: 'quyetdinh', submittedBy: 'x', history: [] } },
+  }
+  const can = (s, id) => dossierActions(s, s.people.find((p) => p.id === id), code)
+  assert.deepEqual([can(base, 'pgd').includes('fix'), can(base, 'gd'), can(base, 'ql')], [true, [], []])
+  const s = { ...base, people: base.people.slice(1) }
+  assert.deepEqual([can(s, 'gd'), can(s, 'ql')], [['fix', 'go:giao', 'go:sau'], ['go:giao', 'go:sau']])
+  for (const go of ['go:giao', 'go:sau']) assert.match(dossierBlock(s, code, go, { note: 'Thay' }), /chờ Ban Giám đốc quyết định/)
+  s.dossiers = { [`r/${code}`]: { ...s.dossiers[`r/${code}`], fixes: { 1: true } } }
+  assert.equal(dossierBlock(s, code, 'go:giao', { note: 'Thay' }), null)
+  // người được giao không còn là lãnh đạo; hoặc lãnh đạo duy nhất đã chấm hồ sơ: vẫn có người quyết định
+  assert.ok(can({ ...base, people: [{ id: 'pgd', role: 'member' }, ...base.people.slice(1)] }, 'gd').includes('fix'))
+  assert.deepEqual(can({ ...s, assessments: { r: { [`${code}#1`]: { result: 'khongdat', updatedBy: 'gd' } } } }, 'gd'), ['fix'])
+})
+
+test('các bước đã qua của hồ sơ: bị trả lại thì bước sau tính là chưa qua', () => {
+  const ids = (list, cur) => Object.keys(passedSteps(list.map((from) => ({ from })), cur))
+  assert.deepEqual(ids(['a', 'b', 'c'], 'd'), ['a', 'b', 'c'])
+  assert.deepEqual(ids(['a', 'b', 'c', 'd'], 'c'), ['a', 'b']) // d trả về c
+  assert.deepEqual(ids(['a', 'b', 'c', 'd', 'c'], 'd'), ['a', 'b', 'c']) // làm lại c, tới d
+  assert.deepEqual(ids(['a', 'b', 'c', 'b'], 'd'), ['a', 'b']) // c trả về b, b đi thẳng tới d
+})
+
+test('mũi tên tự kéo: uốn từng đoạn, đổi chỗ bám, dời thẻ thì đường vẫn vuông góc và bám thẻ', () => {
+  const flow = fixFlow()
+  const at = (id) => flow.steps.find((s) => s.id === id)
+  const [a, b] = [at('thamdinh'), at('pheduyet')]
+  const square = (pts) => pts.slice(1).every((q, i) => q[0] === pts[i][0] || q[1] === pts[i][1])
+  const straight = routes(flow).trinh.pts
+  assert.equal(straight.length, 2)
+  // kéo trong phạm vi cạnh thẻ thì trượt cả đường, kéo ra ngoài thì gấp thêm khúc
+  assert.deepEqual(slide(straight, 0, 341, a, b), [[340, 292], [340, 508]])
+  const bent = slide(straight, 0, 100, a, b)
+  assert.deepEqual([bent.length, bent[0], bent[2][0], bent.at(-1)], [6, [300, 292], 100, [300, 508]])
+  assert.deepEqual(slide(bent, 2, 304, a, b), straight) // kéo về gần thẳng thì nhập lại
+  // đoạn kề thẻ không lùi được vào trong thẻ
+  const back = routes(flow).tra2.pts
+  assert.ok(slide(back, 1, 100, b, a)[1][0] > b.x + 130)
+  // lưu rồi vẽ lại đúng như cũ; dời thẻ, kể cả lật sang bên kia, vẫn vuông góc và bám đúng cạnh
+  const line = toLine(back, b, a)
+  assert.deepEqual(drawn(line, b, a), back)
+  for (const [dx, dy] of [[40, 30], [-700, 0], [500, -400], [0, 600]]) {
+    const moved = { ...a, x: a.x + dx, y: a.y + dy }
+    const pts = drawn(line, b, moved)
+    assert.ok(square(pts), `${dx},${dy}`)
+    assert.deepEqual(pts.at(-1), [moved.x + line.to[0], moved.y + line.to[1]])
+  }
+  assert.deepEqual([gripAt(a, { x: a.x + 300, y: a.y + 21 }), gripAt(a, { x: a.x, y: a.y - 90 })], [[130, 20], [0, -52]])
+  assert.equal(ratioAt([[0, 0], [100, 0], [100, 100]], { x: 130, y: 50 }), 0.75)
+  // thẻ sát mép trái: mũi tên nhảy bước, mũi tên đã kéo đều nằm trong khung
+  const edge = { ...sampleFlow(), steps: sampleFlow().steps.map((s) => ({ ...s, x: 150 })) }
+  edge.links.push({ id: 'nhay', from: 'thamdinh', to: 'end', label: 'x' }, { id: 'keo', from: 'pheduyet', to: 'start', label: 'x', line: { from: [-130, 0], to: [-130, 0], via: [] } })
+  for (const { pts } of Object.values(routes(edge))) assert.ok(square(pts) && pts.flat().every((v) => v >= 10), JSON.stringify(pts))
+  // lưu được lên máy chủ; dữ liệu sai thì không; Sắp xếp thì bỏ đường đã kéo
+  const withLine = (p) => ({ ...flow, links: flow.links.map((l) => (l.id === 'tra2' ? { ...l, ...p } : l)) })
+  assert.equal(flowShape(withLine({ line, tag: 0.3 })), null)
+  assert.deepEqual(routes(withLine({ line })).tra2.pts, back)
+  for (const p of [{ tag: 2 }, { tag: 'x' }, { line: {} }, { line: { ...line, via: [[1]] } }, { line: { ...line, from: [999, 0] } }, { line: { ...line, via: [[1, null]] } }]) assert.ok(flowShape(withLine(p)), JSON.stringify(p))
+  assert.ok(tidy(withLine({ line, tag: 0.3 })).links.every((l) => !l.line && l.tag == null))
+})
+
+// Sơ đồ có bước góp ý: hai bên góp ý rồi Giám đốc ký. patch sửa bước góp ý
+const councilFlow = (patch = {}) => {
+  const box = { x: 1, y: 1 }
+  return {
+    actors: [
+      { id: 'khoa', name: 'Khoa', who: 'lead' },
+      { id: 'hd', name: 'Hội đồng', who: 'people', people: ['a', 'b', 'c'] },
+      { id: 'qlcl', name: 'Phòng QLCL', who: 'admin' },
+      { id: 'gd', name: 'Giám đốc', who: 'leader' },
+    ],
+    steps: [
+      { id: 'start', name: 'Gửi', ...box, actors: ['khoa'] },
+      { id: 'hop', name: 'Họp', ...box, actors: [], doers: ['hd'], days: 1, ...patch },
+      { id: 'end', name: 'Xong', ...box, actors: [] },
+    ],
+    links: [
+      { id: 'gui', from: 'start', to: 'hop', label: 'Gửi' },
+      { id: 'dat', from: 'hop', to: 'end', label: 'Thông qua' },
+      { id: 'tra', from: 'hop', to: 'start', label: 'Trả về' },
+    ],
+  }
+}
+
+test('bước góp ý: sơ đồ sai cấu trúc hoặc làm kẹt hồ sơ thì báo', () => {
+  const state = { units: [{ id: 'K' }], people: [...'abc'].map((id) => ({ id, role: 'member', unitId: 'K' })) }
+  const issues = (patch, fn = () => {}, s) => {
+    const f = councilFlow(patch)
+    fn(f)
+    return flowIssues(f, s).map((x) => x.text).join('; ')
+  }
+  assert.equal(issues({}, undefined, state), '')
+  assert.equal(issues({ actors: ['gd'], need: 'all' }, (f) => f.links.push({ id: 'x', from: 'hop', to: 'end', label: 'x' }), state), '') // có người duyệt thì rẽ được
+  assert.match(issues({ doers: [] }), /chưa có người làm/)
+  assert.match(issues({}, (f) => (f.links[1].to = 'start')), /không có đường đến/)
+  assert.match(issues({}, (f) => f.links.push({ id: 'x', from: 'hop', to: 'end', label: 'x' })), /đúng một mũi tên đi tới/)
+  for (const patch of [{ doers: ['khoa'] }, { doers: ['khoa'], actors: ['gd'] }, { doers: ['khoa', 'hd'], need: 'each' }]) {
+    assert.match(issues(patch), /cho phép người đã làm hồ sơ/)
+    assert.equal(issues({ ...patch, self: true }), '')
+  }
+  assert.match(issues({ checks: [{ id: 'k', text: ' ' }] }), /chưa ghi nội dung/)
+  assert.equal(issues({ need: 4 }), '')
+  assert.match(issues({ need: 4 }, undefined, state), /cần 4 ý kiến nhưng chỉ có 3/)
+  assert.match(issues({}, undefined, { ...state, people: state.people.slice(1) }), /đã xóa khỏi danh sách/)
+  assert.match(issues({}, (f) => (f.actors[1] = { id: 'hd', name: 'H', who: 'head', unit: 'Z' }), state), /không còn trong danh sách/)
+
+  assert.equal(flowShape(councilFlow({ guide: 'Đọc kỹ', need: 'each', checks: [{ id: 'k', text: 'Đủ ảnh' }] })), null)
+  for (const patch of [{ guide: 'x'.repeat(2001) }, { guide: 1 }, { need: 0 }, { need: 1.5 }, { need: 61 }, { need: 'any' }, { doers: ['la'] }, { doers: 'hd' }, { checks: {} }, { checks: [null] }, { checks: [{ id: 'k', text: 'x'.repeat(201) }] }, { checks: [{ id: 'k', text: 'a' }, { id: 'k', text: 'b' }] }, { checks: Array.from({ length: 21 }, (_, i) => ({ id: `k${i}`, text: 'a' })) }])
+    assert.ok(flowShape(councilFlow(patch)), JSON.stringify(patch).slice(0, 60))
+  const onEnd = councilFlow()
+  onEnd.steps[2].doers = ['hd']
+  assert.ok(flowShape(onEnd))
+  assert.deepEqual([{}, { need: 3 }, { need: 'all' }, { need: 'each' }].map(needText), ['một người', '3 người', 'tất cả', 'mỗi bên một người'])
+})
+
+test('bước góp ý: đủ ý kiến thì đi tiếp, không đồng ý thì dừng, hết người thì Phòng QLCL gỡ', () => {
+  const code = '1.1.1'
+  const start = (patch, people = ['a', 'b', 'c']) => ({
+    ...initialState(),
+    activeRoundId: 'r',
+    people: [...people.map((id) => ({ id, role: 'member', unitId: 'XN' })), { id: 'ql', role: 'admin', unitId: 'QLCL' }, { id: 'gd', role: 'leader' }, { id: 'truong', role: 'manager', unitId: DEFAULT_ASSIGN[code].lead }, { id: 'sys', role: 'sysadmin' }],
+    rounds: [{ id: 'r', status: 'open', flow: councilFlow(patch) }],
+    dossiers: { [`r/${code}`]: { status: 'reviewing', step: 'hop', submittedBy: 'truong', submittedAt: '2027-01-02', reviewDue: todayISO(), history: [{ at: '2027-01-02', by: 'truong', status: 'reviewing' }] } },
+  })
+  const dossier = (s) => s.dossiers[`r/${code}`]
+  const act = (s, id, action, payload) => {
+    const u = s.people.find((p) => p.id === id)
+    assert.ok(dossierActions(s, u, code).includes(action), `${id} ${action}`)
+    assert.equal(dossierBlock(s, code, action, payload), null)
+    return { ...s, dossiers: { ...s.dossiers, [`r/${code}`]: applyDossier(s, u, code, action, payload) } }
+  }
+  const yes = (s, id) => act(s, id, 'vote', { ok: true })
+  const no = (s, id) => act(s, id, 'vote', { ok: false, note: 'Thiếu ảnh' })
+  const can = (s, id) => dossierActions(s, s.people.find((p) => p.id === id), code)
+  const without = (s, ...ids) => ({ ...s, people: s.people.filter((p) => !ids.includes(p.id)) })
+
+  // một người đồng ý là tự tới END; dòng lịch sử ghi cả lối đi
+  let s = yes(start({}), 'a')
+  assert.deepEqual([dossier(s).status, dossier(s).step, dossier(s).votes, dossier(s).reviewDue], ['approved', undefined, undefined, undefined])
+  assert.deepEqual((({ at, ...h }) => h)(dossier(s).history.at(-1)), { by: 'a', status: 'vote', action: 'vote', ok: true, moved: 'dat', from: 'hop', label: 'Thông qua', name: 'Xong' })
+
+  // N người, tất cả
+  s = yes(start({ need: 2 }), 'a')
+  assert.deepEqual([voteState(s, code).have, voteState(s, code).need, voteState(s, code).missing, waitingOn(s, code)], [1, 2, 'Còn thiếu 1 ý kiến đồng ý', ['b', 'c']])
+  assert.deepEqual([can(s, 'a'), can(s, 'ql')], [['vote'], []])
+  assert.equal(dossier(yes(s, 'a')).step, 'hop') // ghi lại không tính hai lần
+  assert.equal(dossier(yes(s, 'b')).status, 'approved')
+  s = yes(yes(start({ need: 'all' }), 'a'), 'b')
+  assert.equal(dossier(yes(s, 'c')).status, 'approved')
+  // người cuối bị xóa: ý kiến đã đủ nhưng không ai kích tự chuyển, Phòng QLCL bấm thay
+  assert.deepEqual([voteState(without(s, 'c'), code).rescue, waitingOn(without(s, 'c'), code)], [true, ['ql', 'gd']])
+
+  // mỗi bên một người: bên QLCL chưa góp ý thì chưa đủ dù Hội đồng góp ý cả
+  s = yes(yes(start({ doers: ['hd', 'qlcl'], need: 'each' }), 'a'), 'b')
+  assert.deepEqual([voteState(s, code).have, voteState(s, code).missing, waitingOn(s, code)], [1, 'Còn thiếu ý kiến đồng ý của Phòng QLCL', ['ql']])
+  assert.equal(dossier(yes(s, 'ql')).status, 'approved')
+
+  // không đồng ý ở bước không người duyệt: dừng dù đủ số, Phòng QLCL chọn lối; đổi ý thì tự đi
+  s = yes(no(start({}), 'a'), 'b')
+  assert.deepEqual([dossier(s).step, voteState(s, code).refused, waitingOn(s, code), can(s, 'ql'), can(s, 'c')], ['hop', true, ['ql', 'gd'], ['go:dat', 'go:tra'], ['vote']])
+  assert.match(dossierBlock(s, code, 'go:dat', {}), /ghi ý kiến/) // cho đi tiếp dù có người phản đối thì phải nói vì sao
+  assert.match(dossierBlock(start({}), code, 'vote', { ok: false }), /ghi lý do/)
+  assert.equal(dossier(yes(s, 'a')).status, 'approved')
+  assert.equal(dossier(act(s, 'ql', 'go:tra', { note: 'Bổ sung ảnh' })).status, 'returned')
+
+  // có người duyệt: không đồng ý vẫn là ý kiến, đủ thì người duyệt quyết; trả về thì không cần chờ
+  s = start({ actors: ['gd'], need: 2 })
+  assert.match(stepBlock(s, code, 'go:dat'), /thiếu 2 ý kiến/)
+  assert.equal(stepBlock(s, code, 'go:tra'), null)
+  assert.deepEqual(waitingOn(s, code), ['a', 'b', 'c'])
+  s = yes(no(s, 'a'), 'b')
+  assert.deepEqual([dossier(s).step, waitingOn(s, code), voteState(s, code).refused], ['hop', ['gd'], false])
+  assert.equal(dossierBlock(s, code, 'go:dat', {}), 'Cần ghi ý kiến') // duyệt dù có người phản đối thì phải nói vì sao
+  s = act(s, 'gd', 'go:dat', { note: 'Đã có ảnh bổ sung' })
+  assert.deepEqual([dossier(s).status, dossier(s).votes], ['approved', undefined])
+  // chỉ còn một người góp ý được thì chờ một người; hết người duyệt thì Phòng QLCL bấm thay, phải ghi ý kiến
+  s = without(start({ actors: ['gd'], need: 2 }), 'b', 'c')
+  assert.equal(voteState(s, code).need, 1)
+  s = without(s, 'gd')
+  assert.deepEqual([voteState(s, code).rescue, can(s, 'ql'), stepBlock(s, code, 'go:dat'), dossierBlock(s, code, 'go:dat', {})], [true, ['go:dat', 'go:tra'], null, 'Cần ghi ý kiến'])
+  // không còn đủ người góp ý ở bước không người duyệt
+  assert.equal(voteState(start({ need: 2 }, ['a']), code).rescue, true)
+  assert.equal(voteState(start({ need: 'all' }, []), code).rescue, true)
+  assert.equal(voteState(start({ need: 'each', doers: ['hd', 'qlcl'] }, []), code).rescue, true)
+
+  // việc phải kiểm: đồng ý ở bước không người duyệt, hoặc bấm đi tới, thì phải xác nhận đủ
+  const checks = [{ id: 'k1', text: 'Đủ ảnh' }, { id: 'k2', text: 'Đủ số' }]
+  for (const sent of [undefined, [], ['k1'], ['k1', 'k1'], ['k1', 'k3'], 'k1']) assert.match(dossierBlock(start({ checks }), code, 'vote', { ok: true, checks: sent }), /việc phải kiểm/)
+  assert.deepEqual(dossier(act(start({ checks }), 'a', 'vote', { ok: true, checks: ['k2', 'k1'] })).history.at(-1).checked, ['Đủ ảnh', 'Đủ số'])
+  s = start({ checks, actors: ['gd'], need: 1 })
+  s = yes(s, 'a') // người góp ý không phải xác nhận thay người duyệt
+  assert.match(dossierBlock(s, code, 'go:dat', {}), /việc phải kiểm/)
+  assert.equal(dossierBlock(s, code, 'go:tra', { note: 'x' }), null)
+
+  // người đã làm hồ sơ không góp ý, trừ khi bước cho phép; quản trị hệ thống không có phần
+  const own = (self) => {
+    const x = start({ self, doers: ['khoa', 'hd'] })
+    return can(x, 'truong')
+  }
+  assert.deepEqual([own(undefined), own(true)], [[], ['vote']])
+  s = start({})
+  s.rounds[0].flow.actors[1].people = ['sys']
+  assert.deepEqual([can(s, 'sys'), voteState(s, code).rescue], [[], true])
+
+  // nhắc đúng người đang đến lượt, không ghi chung cho Phòng QLCL; trạng thái tiêu chí là đang xét duyệt
+  s = yes(start({ need: 2 }), 'a')
+  const r = remindersOf(s).find((x) => x.key.startsWith('review/'))
+  assert.deepEqual([r.people, r.unit, r.person], [['b', 'c'], undefined, undefined])
+  assert.deepEqual(['a', 'b', 'ql'].map((id) => canHandleReminder(s.people.find((p) => p.id === id), r)), [false, true, true])
+  assert.equal(allWork(s).find((c) => c.code === code && c.level <= 3).status, 'inflow')
+  const turn = (id) => [alertsFor(s, s.people.find((p) => p.id === id)).some((n) => n.text.includes('đến bước bạn xử lý')), myWork(s, s.people.find((p) => p.id === id), []).find((x) => x.code === code)?.tab]
+  assert.deepEqual([turn('a'), turn('b')], [[false, 'sent'], [true, 'approve']])
+
+  // hai người ghi cùng lúc: làm lại trên bản mới giữ cả hai ý kiến, kể cả khi ý kiến sau làm hồ sơ tự chuyển
+  for (const need of [3, 2]) {
+    const before = start({ need })
+    const theirs = yes(before, 'a')
+    const mine = yes(theirs, 'b')
+    assert.doesNotThrow(() => guard(before, theirs, diff(theirs, mine)))
+    assert.deepEqual(dossier(mine).history.slice(-2).map((h) => h.by), ['a', 'b'])
+    assert.equal(dossier(mine).status, need === 2 ? 'approved' : 'reviewing')
+  }
+})
+
+test('bước góp ý: máy chủ tính lại ý kiến và bước, không tin bản gửi lên', async () => {
+  for (const id of ['gy1', 'gy2', 'ky1']) {
+    await change(admin, add('people', id, { id, name: id, unitId: 'XN', role: 'member' }))
+    assert.equal((await admin('PUT', `/api/accounts/${id}`, { username: id })).status, 204)
+  }
+  const [g1, g2, ky] = [await client('gy1'), await client('gy2'), await client('ky1')]
+  const code = STANDARDS.find((s) => DEFAULT_ASSIGN[s.code].lead === 'HCQT' && s.code !== FRESH).code
+  const did = `rg/${code}`
+  const load = async (call = admin) => (await call('GET', '/api/state')).body
+  const put = async (call, collection, id, data) => (await change(call, { ...add(collection, id, data), version: (await load()).versions[`${collection}/${id}`] })).status
+  const at = { x: 1, y: 1 }
+  const flow = {
+    actors: [{ id: 'khoa', name: 'Khoa', who: 'lead' }, { id: 'hd', name: 'Hội đồng', who: 'people', people: ['gy1', 'gy2', 'head-HCQT'] }, { id: 'ky', name: 'Người ký', who: 'people', people: ['ky1'] }],
+    steps: [
+      { id: 'start', name: 'Gửi', ...at, actors: ['khoa'] },
+      { id: 'hop', name: 'Họp', ...at, actors: [], doers: ['hd'], need: 2, days: 1, checks: [{ id: 'k1', text: 'Đủ ảnh' }] },
+      { id: 'duyet', name: 'Duyệt', ...at, actors: ['ky'], doers: ['hd'], need: 'all', checks: [{ id: 'k2', text: 'Đủ chữ ký' }] },
+      { id: 'chot', name: 'Chốt', ...at, actors: ['ky'] },
+      { id: 'end', name: 'Xong', ...at, actors: [] },
+    ],
+    links: [
+      { id: 'gui', from: 'start', to: 'hop', label: 'Gửi' },
+      { id: 'qua', from: 'hop', to: 'duyet', label: 'Thông qua' },
+      { id: 'tra', from: 'hop', to: 'start', label: 'Trả về' },
+      { id: 'ky', from: 'duyet', to: 'chot', label: 'Ký' },
+      { id: 'lai', from: 'duyet', to: 'hop', label: 'Họp lại' },
+      { id: 'xong', from: 'chot', to: 'end', label: 'Xong' },
+    ],
+  }
+  const round = (f, more) => ({ id: 'rg', name: 'Kỳ góp ý', status: 'open', history: [{ at: '2027-01-02', by: 'head-QLCL', status: 'open', note: 'KH' }], flow: f, ...more })
+  const lost = structuredClone(flow)
+  lost.actors[2].people = ['khong-co']
+  assert.equal(await put(admin, 'rounds', 'rg', round(lost)), 400) // mở kỳ khi người ký không còn
+  assert.equal(await put(admin, 'rounds', 'rg', round(flow)), 200)
+  // hồ sơ đã gửi, đang ở bước họp
+  await pool.query(`insert into records (collection, id, data) values ('dossiers', $1, $2)`, [did, { status: 'reviewing', step: 'hop', version: 1, submittedBy: 'head-HCQT', submittedAt: '2027-01-02', history: [{ at: '2027-01-02', by: 'head-HCQT', status: 'reviewing', version: 1 }] }])
+
+  const act = async (call, id, action, payload, tweak = (x) => x) => {
+    const { state } = await load()
+    return put(call, 'dossiers', did, tweak(applyDossier({ ...state, activeRoundId: 'rg' }, { id }, code, action, payload)))
+  }
+  const now = async () => (await load()).state.dossiers[did]
+  const ok = { ok: true, checks: ['k1'] }
+  assert.ok((await load(g1)).state.dossiers[did]) // người góp ý xem được hồ sơ
+  assert.equal(await act(hcqt, 'head-HCQT', 'vote', ok), 403) // tác giả
+  assert.equal(await act(ky, 'ky1', 'vote', ok), 403) // bước khác
+  assert.equal(await act(g1, 'gy1', 'go:qua', { checks: ['k1'] }), 403) // góp ý không chuyển được hồ sơ
+  assert.equal(await act(admin, 'head-QLCL', 'go:qua', { note: 'x', checks: ['k1'] }), 403) // chưa kẹt
+  assert.equal(await act(g1, 'gy1', 'vote', { ok: true }), 400) // thiếu việc phải kiểm
+  assert.equal(await act(g1, 'gy1', 'vote', { ok: false }), 400) // không đồng ý phải ghi lý do
+  for (const [name, fake] of [
+    ['thêm ý kiến người khác', (d) => ({ ...d, votes: { ...d.votes, gy2: { ok: true, at: 'x' } } })],
+    ['đổi ý kiến', (d) => ({ ...d, votes: { gy1: { ...d.votes.gy1, ok: false } } })],
+    ['tự ghi đã chuyển', (d) => ({ ...d, step: 'duyet', history: [...d.history.slice(0, -1), { ...d.history.at(-1), moved: 'qua', from: 'hop', label: 'Thông qua', name: 'Duyệt' }] })],
+    ['duyệt luôn', (d) => ({ ...d, status: 'approved' })],
+    ['ok không phải đúng sai', (d) => ({ ...d, votes: { gy1: { ...d.votes.gy1, ok: 1 } }, history: [...d.history.slice(0, -1), { ...d.history.at(-1), ok: 1 }] })],
+    ['ghi chú sai kiểu', (d) => ({ ...d, history: [...d.history.slice(0, -1), { ...d.history.at(-1), note: 1 }] })],
+  ])
+    assert.equal(await act(g1, 'gy1', 'vote', ok, fake), 400, name)
+  assert.equal(await act(g1, 'gy1', 'vote', ok, (d) => ({ ...d, history: d.history.map((h) => (h.by === 'gy1' ? { ...h, by: 'gy2' } : h)) })), 400) // mạo tên
+  // không ghi thao tác để né phần tính lại
+  for (const [status, step] of [['approved', undefined], ['returned', undefined], ['reviewing', 'duyet']])
+    assert.equal(await act(g1, 'gy1', 'vote', ok, (d) => ({ ...d, status, step, history: d.history.map(({ action, ...h }) => h) })), 400, status)
+  assert.equal(await act(g1, 'gy1', 'vote', ok), 200)
+  assert.equal((await now()).step, 'hop')
+  // bỏ trống phần tự chuyển bước thì cũng không nhận
+  assert.equal(await act(g2, 'gy2', 'vote', ok, (d) => ({ ...d, step: 'hop', status: 'reviewing' })), 400)
+  assert.equal(await act(g2, 'gy2', 'vote', { ok: false, note: 'Thiếu ảnh' }), 200)
+  assert.equal((await now()).step, 'hop')
+  assert.equal(await act(admin, 'head-QLCL', 'go:tra', { issues: [{ no: 1, reason: 'Thiếu ảnh' }] }, (d) => ({ ...d, status: 'reviewing', step: 'hop' })), 400)
+  assert.equal(await act(g2, 'gy2', 'vote', ok), 200) // đổi ý, hồ sơ tự chuyển
+  let d = await now()
+  assert.deepEqual([d.step, d.votes, d.history.at(-1).moved], ['duyet', undefined, 'qua'])
+
+  // bước có người duyệt: chưa đủ ý kiến thì chưa đi tới được
+  assert.equal(await act(ky, 'ky1', 'go:ky', { checks: ['k2'] }), 400)
+  assert.equal(await act(g1, 'gy1', 'vote', { ok: true }), 200)
+  assert.equal(await act(g2, 'gy2', 'vote', { ok: false, note: 'Chưa rõ' }), 200)
+  assert.equal(await act(ky, 'ky1', 'go:ky', {}), 400)
+  assert.equal(await act(ky, 'ky1', 'go:ky', { checks: ['k2'] }), 400) // có người không đồng ý thì phải ghi vì sao vẫn đi tiếp
+  assert.equal(await act(ky, 'ky1', 'go:ky', { checks: ['k2'], note: 'Đã làm rõ' }), 200)
+  d = await now()
+  assert.deepEqual([d.step, d.votes, d.history.at(-1).checks], ['chot', undefined, ['k2']])
+
+  // xóa người duy nhất của bước: Phòng QLCL bấm thay, phải ghi ý kiến; kỳ đang mở vẫn sửa được tên
+  assert.equal((await change(admin, { collection: 'people', id: 'ky1', data: null, version: (await load()).versions['people/ky1'] })).status, 200)
+  assert.equal(await put(admin, 'rounds', 'rg', round(flow, { name: 'Tên mới' })), 200)
+  assert.equal(await put(admin, 'rounds', 'rg', round({ ...flow, steps: flow.steps.map((s) => ({ ...s, x: 9 })) })), 400)
+  assert.equal(await act(g1, 'gy1', 'go:xong', { note: 'x' }), 403)
+  assert.equal(await act(admin, 'head-QLCL', 'go:xong', {}), 400)
+  assert.equal(await act(admin, 'head-QLCL', 'go:xong', { note: 'Người ký đã nghỉ' }), 200)
+  assert.equal((await now()).status, 'approved')
+  // kỳ đã chốt có người của quy trình đã bị xóa vẫn mở lại được
+  await pool.query(`update records set data = data || '{"status":"closed"}' where collection = 'rounds' and id = 'rg'`)
+  const shut = (await load()).state.rounds.find((r) => r.id === 'rg')
+  assert.equal(await put(admin, 'rounds', 'rg', { ...shut, status: 'open', history: [...shut.history, { at: '2027-01-03', by: 'head-QLCL', status: 'open', note: 'Sửa sai', reopen: true }] }), 200)
+
+  await pool.query(`delete from records where (collection = 'rounds' and id = 'rg') or (collection = 'dossiers' and id like 'rg/%') or (collection = 'people' and id in ('gy1', 'gy2'))`)
+  await pool.query(`delete from accounts where person_id in ('gy1', 'gy2')`)
 })
 
 test('gửi từng phần: tiêu chí đủ căn cứ gửi trước, chỉ khóa tiêu chí đã gửi, trả lại từng tiêu chí', async () => {
@@ -853,9 +1770,9 @@ test('gửi từng phần: tiêu chí đủ căn cứ gửi trước, chỉ khó
   assert.ok(!(await actions('head-HCQT')).includes('bounce'))
   assert.deepEqual((await actions('head-QLCL')).filter((k) => ['bounce', 'assign', 'accept'].includes(k)), ['bounce', 'assign'])
   assert.equal(await act(admin, 'head-QLCL', 'bounce', { issues: [{ no: 3, reason: 'Thiếu ảnh' }] }), 400)
-  assert.equal(await act(admin, 'head-QLCL', 'bounce', { issues: [{ no: 2, reason: 'Thiếu ảnh' }] }), 200)
+  assert.equal(await act(admin, 'head-QLCL', 'bounce', { note: 'Chụp đủ các khoa', issues: [{ no: 2, reason: 'Thiếu ảnh' }] }), 200)
   const back = (await load()).state.dossiers[did]
-  assert.deepEqual([back.status, back.parts, lastIssues(back).issues], ['partial', { 1: 'head-HCQT' }, [{ no: 2, reason: 'Thiếu ảnh' }]])
+  assert.deepEqual([back.status, back.parts, lastIssues(back)], ['partial', { 1: 'head-HCQT' }, { issues: [{ no: 2, reason: 'Thiếu ảnh' }], note: 'Chụp đủ các khoa' }])
   assert.equal(await put(hcqt, 'assessments', aid(2), ok), 200)
   assert.equal(await put(hcqt, 'assessments', aid(1), ok), 403)
   assert.equal(await act(hcqt, 'head-HCQT', 'send', { nos: [2] }), 200)
@@ -888,6 +1805,19 @@ test('phạm vi áp dụng quyết định riêng từng kỳ, có căn cứ', a
   assert.equal(row.id, '3.3.5')
   assert.equal(row.f.scopes[0], null)
   assert.equal(row.f.scopes[1]['r-nen'].basis, 'Không có y học hạt nhân')
+
+  // hồ sơ đã gửi, kể cả mới gửi một phần, thì giữ nguyên; bị trả lại thì đổi được
+  const back = { ...add('overrides', '3.3.5', { scopes: { 'r-nen': { applicable: true, basis: 'Đã mở dịch vụ', by: 'head-QLCL' } } }), version: 1 }
+  const dossier = (d) => pool.query(`insert into records (collection, id, data) values ('dossiers', 'r-nen/3.3.5', $1) on conflict (collection, id) do update set data = excluded.data`, [d])
+  for (const d of [{ status: 'approved' }, { status: 'partial', parts: { 1: 'head-HCQT' } }]) {
+    await dossier(d)
+    assert.equal((await change(admin, back)).status, 403)
+    assert.equal((await change(admin, { ...back, data: {} })).status, 403)
+  }
+  await dossier({ status: 'returned' })
+  assert.equal((await change(admin, back)).status, 200)
+  await pool.query(`delete from records where collection = 'dossiers' and id = 'r-nen/3.3.5'`)
+  assert.equal((await change(admin, { ...scope({ basis: 'Không có y học hạt nhân' }), version: 2 })).status, 200)
 })
 
 test('bộ tiêu chí: tiêu chí tắt thì ẩn khỏi mọi danh sách và ra khỏi mẫu số, chỉ trong kỳ đó', () => {
@@ -1114,6 +2044,16 @@ test('đợt phân loại: khoa nhận trách nhiệm, không chấm điểm', a
   assert.ok(near({ '1.1.1': { ack: { status: 'transfer' }, focal: 'head-HCQT' } }).find((r) => r.unit === 'QLCL').title.includes('1.1.1'))
 })
 
+test('nhắc hồ sơ quá hạn ghi rõ kỳ và đủ các tiêu chuẩn, để báo cáo lọc và đếm theo hồ sơ', () => {
+  const s = { ...initialState(), activeRoundId: 'r-nen' }
+  Object.assign(s.rounds.find((r) => r.id === 'r-nen'), { status: 'open', date: '2026-01-01' })
+  const [a, b, c] = STANDARDS.map((x) => x.code)
+  s.dossiers = { [`r-nen/${a}`]: { status: 'returned', history: [{}] }, [`r-nen/${b}`]: { status: 'reviewing', reviewDue: '2026-01-01', history: [] }, [`r-nen/${c}`]: { status: 'approved', history: [] } }
+  const late = remindersOf(s).filter((r) => r.kind === 'dossier' && r.days < 0)
+  assert.ok(late.every((r) => r.round === 'r-nen'))
+  assert.deepEqual(late.flatMap((r) => r.codes).sort(), STANDARDS.map((x) => x.code).filter((x) => x !== c).sort())
+})
+
 test('đơn vị phối hợp của một việc: theo tiêu chí đã chọn, hiểu cả ghi chú bằng chữ', () => {
   const units = [['HCQT', 'Phòng chức năng'], ['CSHT', 'Phòng chức năng'], ['DIEUDUONG', 'Phòng chức năng'], ['KKB', 'Khoa lâm sàng'], ['GMHS', 'Khoa lâm sàng'], ['DUOC', 'Khoa cận lâm sàng']].map(([id, type]) => ({ id, type }))
   const s = { units, resp: { '1.2.1#1': { support: ['HCQT'] } }, overrides: { '3.2.2': { coop: ['DUOC'] } } }
@@ -1123,6 +2063,15 @@ test('đơn vị phối hợp của một việc: theo tiêu chí đã chọn, h
   assert.deepEqual(coopUnits(s, '3.2.2'), ['DUOC'])
   assert.deepEqual(coopUnits({ ...s, overrides: {} }, '3.2.2'), [])
   assert.deepEqual(coopUnits({ ...s, resp: {}, overrides: { '1.2.1': { lead: null, coop: [], coopNote: '' } } }, '1.2.1'), []) // đã xóa phân công mặc định
+})
+
+test('nhắc hỗ trợ: đã có công việc thì nhắc một lần, người được cử mở được đường dẫn', () => {
+  const q = { id: 'q1', code: '1.1.1', nos: [2], content: 'Số liệu', status: 'accepted', assigneeId: 'nv1', toUnit: 'HCQT', due: '2026-01-02' }
+  const t = { id: 'tq', title: 'Hỗ trợ', supportId: 'q1', assigneeId: 'nv1', unitId: 'HCQT', status: 'doing', due: '2026-01-02' }
+  const of = (tasks, x = q) => remindersOf({ tasks, support: [x], milestones: [], documents: [], rounds: [], units: [], people: [], overrides: {}, resp: {}, reminders: {} }).filter((r) => ['task', 'support'].includes(r.kind))
+  assert.deepEqual(of([t]).map((r) => r.kind), ['task'])
+  assert.deepEqual(of([]).map((r) => r.to), ['/standards/1.1.1?c=2'])
+  assert.deepEqual(of([], { ...q, status: 'sent' }).map((r) => r.to), ['/unit?tab=support'])
 })
 
 test('nhắc việc: người nhận ghi kết quả xử lý, việc xong thì thôi nhắc', async () => {
@@ -1307,6 +2256,12 @@ test('quyền riêng từng người: cấp thêm, thu bớt, không tự nâng 
   assert.equal(await act(admin, 'head-QLCL', code2, 'start'), 200)
 })
 
+test('đổi vai trò: chỉ giữ quyền riêng còn khác với vai trò mới', () => {
+  assert.equal(ownPerms('member', { review: false }), undefined)
+  assert.deepEqual(ownPerms('admin', { review: false, org: true }), { review: false })
+  assert.deepEqual(ownPerms('member', { review: true }), { review: true })
+})
+
 test('cấp tài khoản hàng loạt cho trưởng đơn vị', async () => {
   assert.equal((await hcqt('POST', '/api/accounts/heads')).status, 403)
   const before = (await admin('GET', '/api/accounts')).body
@@ -1402,11 +2357,16 @@ test('xóa kỳ đã có hồ sơ; gửi hồ sơ không cần giao việc khắ
 test('đổi mật khẩu đăng xuất phiên khác; xóa nhân sự thì mất quyền vào', async () => {
   const other = await client('khth')
   assert.equal((await khth('POST', '/api/password', { current: 'sai', password: 'mat-khau-moi' })).status, 403)
+  assert.equal((await khth('POST', '/api/password', { current: PASS, password: PASS })).status, 400)
   assert.equal((await khth('POST', '/api/password', { current: PASS, password: 'mat-khau-moi' })).status, 204)
   assert.equal((await other('GET', '/api/me')).status, 401)
   assert.equal((await khth('GET', '/api/me')).status, 200)
+  const { name } = (await admin('GET', '/api/state')).body.state.people.find((p) => p.id === 'head-KHTH')
   await change(admin, { ...add('people', 'head-KHTH', null), version: 1 })
   assert.equal((await khth('GET', '/api/me')).status, 401)
+  // nhật ký cũ vẫn biết ai làm
+  const mine = (await admin('GET', '/api/state')).body.state.activity.filter((a) => a.userId === 'head-KHTH')
+  assert.ok(mine.length && mine.every((a) => a.userName === name))
 })
 
 test('khoa tự đánh giá: QLCL phân tiêu chí, từng khoa chấm phần của mình, tổng hợp theo khoa', async () => {
@@ -1476,9 +2436,49 @@ test('khôi phục từ tệp sao lưu rồi đọc lại giống bản gốc', 
   }
   assert.equal((await hcqt('POST', '/api/import', backup)).status, 403)
   assert.equal((await admin('POST', '/api/import', { ...backup, people: [] })).status, 400)
+  // tệp có dữ liệu hỏng thì không nhận, báo rõ bản ghi nào
+  for (const [more, text] of [[{ tasks: [{ ...backup.tasks[0], due: 'mai' }] }, /Công việc "b": trường due/], [{ work: { '9.9.9#1': {} } }, /9\.9\.9#1/], [{ activity: [{ text: 'x' }] }, /Nhật ký.*trường at/]]) {
+    const res = await admin('POST', '/api/import', { ...backup, ...more })
+    assert.equal(res.status, 400)
+    assert.match(res.body.error, text)
+  }
   assert.equal((await admin('POST', '/api/import', backup)).status, 200)
   const again = (await admin('GET', '/api/state')).body.state
   for (const k of ['people', 'units', 'rounds', 'milestones', 'tasks', 'support', 'documents', 'overrides', 'resp', 'work', 'assessments', 'dossiers', 'unitChecks', 'reports', 'metrics']) assert.deepEqual(again[k], backup[k], k)
   assert.equal((await admin('GET', '/api/files/fcu')).text, 'png')
   assert.equal(again.activity.length, state.activity.length + 1)
+  assert.deepEqual(again.activity.slice(1).map((a) => [a.at, a.userId, a.userName, a.text, a.link]), state.activity.map((a) => [a.at, a.userId, a.userName, a.text, a.link]))
+  assert.equal((await admin('POST', '/api/import', { ...backup, activity: [{ text: 'thiếu thời gian' }] })).status, 400)
+  // đưa lại minh chứng trước khi thay dữ liệu: giữ mã cũ, chỉ quản trị được làm
+  const put = (call) => call('PUT', '/api/files/f-cu-2', Buffer.from('moi'), { 'x-file-name': 'b.txt', 'content-type': 'text/plain' })
+  assert.equal((await put(hcqt)).status, 403)
+  assert.equal((await put(admin)).status, 201)
+  assert.equal((await put(admin)).status, 201)
+  assert.equal((await admin('GET', '/api/files/f-cu-2')).text, 'moi')
+})
+
+test('nhật ký dài hơn 1.000 dòng vẫn lấy được hết', async () => {
+  await pool.query(`insert into activity (text) select 'cũ ' || g from generate_series(1, 1100) g`)
+  assert.equal((await admin('GET', '/api/state')).body.state.activity.length, 1000)
+  const total = (await pool.query('select count(*)::int as n from activity')).rows[0].n
+  assert.equal((await admin('GET', '/api/activity')).body.length, total)
+  assert.equal((await hcqt('GET', '/api/activity')).status, 403)
+})
+
+test('tệp sao lưu: đọc lại đúng, tệp của bản trước vẫn đọc được, tệp cụt thì báo', async () => {
+  const state = { version: 1, people: [{ id: 'a', name: 'Dòng 1\n"files":[' }], assessments: {} }
+  const files = [{ id: 'f1', name: 'a.pdf', data: 'data:;base64,YQ==' }, { id: 'f2', name: 'b.pdf', data: 'data:;base64,Yg==' }]
+  const read = async (blob) => {
+    const { data, files: list } = await readBackup(blob)
+    const got = []
+    for await (const f of list) got.push(f)
+    return { ...data, files: got }
+  }
+  const blob = backupBlob(state, files.map((f) => new Blob([JSON.stringify(f)])))
+  assert.deepEqual(JSON.parse(await blob.text()), { ...state, files })
+  assert.deepEqual(await read(blob), { ...state, files })
+  assert.deepEqual(await read(backupBlob(state, [])), { ...state, files: [] })
+  assert.deepEqual(await read(new Blob([JSON.stringify({ ...state, files }, null, 1)])), { ...state, files })
+  for (const cut of [40, blob.size - 20, blob.size - 2]) await assert.rejects(read(blob.slice(0, cut)), /^Error: Tệp/)
+  for (const text of ['', 'null', '{"a":1}', 'PK']) await assert.rejects(read(new Blob([text])), /^Error: Tệp/)
 })

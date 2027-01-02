@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useStore, useMe, canManageAll, canViewAll, personName, unitName } from '../store'
-import { REMIND_KIND, canHandleReminder, remindersOf } from '../lib/remind'
+import { REMIND_KIND, canHandleReminder, isUnitReminder, remindersOf } from '../lib/remind'
 import { fmtDate, fmtDateTime } from '../lib/rules'
 import DataTable from '../components/DataTable'
 import { NoteModal, Options, PageHead, Select } from '../components/ui'
@@ -11,12 +11,12 @@ export default function Reminders() {
   const [f, setF] = useState({ kind: '', unit: '', status: 'open', mine: !canManageAll(me) })
   const [ask, setAsk] = useState(null)
   const viewAll = canViewAll(me)
-  const all = remindersOf(state).filter((r) => ((viewAll && !f.mine) || r.person === me.id || r.unit === me.unitId) && (!f.kind || r.kind === f.kind) && (!f.unit || r.unit === f.unit))
+  const all = remindersOf(state).filter((r) => ((viewAll && !f.mine) || r.person === me.id || isUnitReminder(state, r, me.unitId)) && (!f.kind || r.kind === f.kind) && (!f.unit || isUnitReminder(state, r, f.unit)))
   const open = all.filter((r) => !r.handled)
   const list = f.status === 'open' ? open : f.status === 'done' ? all.filter((r) => r.handled) : all
   return (
     <div className="page">
-      <PageHead title="Nhắc việc" sub="Mốc kế hoạch, khoa tự đánh giá, hồ sơ, công việc, hỗ trợ, văn bản sắp đến hạn hoặc quá hạn. Việc hoàn thành tự rời danh sách; dời hạn thì nhắc lại." />
+      <PageHead title="Nhắc việc" sub="Việc sắp đến hạn hoặc quá hạn. Việc hoàn thành tự rời danh sách." />
       <div className="filters card">
         <Select aria-label="Trạng thái xử lý" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
           <option value="open">Chưa xử lý ({open.length})</option>
@@ -51,7 +51,7 @@ export default function Reminders() {
               <>
                 <a href={`#${r.to}`}>{r.title}</a>
                 <div className="muted small">
-                  {REMIND_KIND[r.kind]} · {[r.person && personName(state, r.person), r.unit && unitName(state, r.unit)].filter(Boolean).join(', ')}
+                  {REMIND_KIND[r.kind]} · {[r.person && personName(state, r.person), ...(r.people || []).map((id) => personName(state, id)), r.unit && unitName(state, r.unit)].filter(Boolean).join(', ')}
                 </div>
               </>
             ),

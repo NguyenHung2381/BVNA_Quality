@@ -2,26 +2,35 @@ import { useMemo, useState } from 'react'
 import { Pencil } from 'lucide-react'
 import { useStore, useMe, assignmentOf, canSetLead, personName, unitName } from '../store'
 import { STANDARDS, SCOPE_CODES } from '../data/catalog'
-import { DOSSIER, dossierActions, dossierOf, dossierStatus, filterStds, missingOf, spreadReviews, undecided } from '../lib/dossier'
+import { DOSSIER, dossierActions, dossierOf, dossierStatus, filterStds, missingOf, reviewerOf, SCOPE_LOCKED, scopeLocked, spreadReviews, undecided, voteState, waitingOn } from '../lib/dossier'
+import { END, START, actorsOf, doersOf, flowOf, isGo, orderOf } from '../lib/flow'
 import { fmtDate, todayISO } from '../lib/rules'
 import { visibleCodes } from '../lib/view'
 import { DossierBadge, ScopeModal } from '../components/Dossier'
 import DataTable, { Table } from '../components/DataTable'
-import { DateInput, Field, Modal, PeoplePicker, PriorityTag, ScopeFilter, go, Options, ModalFoot, PageHead, Select, need } from '../components/ui'
+import { DateInput, Field, Modal, PeoplePicker, PriorityTag, ScopeFilter, go, Options, ModalFoot, PageHead, Select, need, pastDue } from '../components/ui'
 
-export default function Review() {
+export default function Review({ query }) {
   return (
     <div className="page">
       <PageHead title="Thẩm định, phê duyệt" sub="Hồ sơ tự đánh giá theo từng tiêu chuẩn của kỳ đang chọn." />
-      <Dossiers />
+      <Dossiers query={query} />
     </div>
   )
 }
 
-function Dossiers() {
+// Bên đang phải xử lý bước của quy trình riêng: người góp ý khi chưa đủ ý kiến, rồi đến người duyệt
+function waitText(flow, v) {
+  const byActor = actorsOf(flow, v.step)
+  if (v.rescue || (v.refused && !byActor.length)) return 'Phòng QLCL hoặc Ban Giám đốc'
+  const names = (v.enough ? byActor : doersOf(flow, v.step)).map((a) => a.name).join(', ')
+  return v.enough ? names : `${names} (${v.have}/${v.need} ý kiến)`
+}
+
+function Dossiers({ query }) {
   const { state } = useStore()
   const me = useMe()
-  const [scope, setScope] = useState({ unit: '', prio: '' })
+  const [scope, setScope] = useState({ unit: query.get('unit') || '', prio: query.get('prio') || '' })
   const seen = useMemo(() => visibleCodes(state, me), [state, me])
   const rows = useMemo(
     () =>
@@ -35,24 +44,31 @@ function Dossiers() {
             d: dossierOf(state, s.code),
             missing: ['draft', 'doing', 'partial', 'returned'].includes(status) ? missingOf(state, s.code).length : 0,
             // mở lại hồ sơ đã duyệt là ngoại lệ, không phải việc chờ xử lý
-            mine: dossierActions(state, me, s.code).some((k) => !['reopen', 'send'].includes(k) && (k !== 'fix' || undecided(state, s.code).length > 0) && (k !== 'submit' || (['partial', 'returned'].includes(status) && assignmentOf(state, s.code).lead === me.unitId))),
+            // bước của quy trình riêng: đến lượt mình mới tính, đã ghi ý kiến hoặc còn chờ người khác góp ý thì chưa
+            mine: dossierActions(state, me, s.code).some((k) => ((k !== 'vote' && !isGo(k)) || waitingOn(state, s.code).includes(me.id)) && !['reopen', 'send'].includes(k) && (k !== 'fix' || undecided(state, s.code).length > 0) && (k !== 'submit' || (['partial', 'returned'].includes(status) && assignmentOf(state, s.code).lead === me.unitId))),
           }
         }),
     [state, me, scope, seen],
   )
   const mine = rows.filter((r) => r.mine).length
-  const waiting = rows.filter((r) => !r.d?.reviewerId && dossierActions(state, me, r.s.code).includes('assign')).map((r) => r.s.code)
+  const waiting = rows.filter((r) => !reviewerOf(state, r.d) && dossierActions(state, me, r.s.code).includes('assign')).map((r) => r.s.code)
   const [cross, setCross] = useState(false)
-  const [picked, setPicked] = useState(null)
+  const [picked, setPicked] = useState(query.get('status'))
   const status = picked ?? (mine ? 'mine' : '')
-  const shown = rows.filter((r) => !status || (status === 'mine' ? r.mine : r.status === status))
+  // kỳ có quy trình riêng thì lọc theo từng bước của sơ đồ
+  const flow = flowOf(state)
+  const at = (r) => r.d?.step || r.status
+  const names = flow
+    ? [...['draft', 'doing', 'returned'].map((k) => [k, DOSSIER[k].label]), ...orderOf(flow).filter((s) => ![START, END].includes(s.id)).map((s) => [s.id, s.name]), ...['approved', 'closed'].map((k) => [k, DOSSIER[k].label])]
+    : Object.entries(DOSSIER).map(([k, v]) => [k, v.label])
+  const shown = rows.filter((r) => !status || (status === 'mine' ? r.mine : at(r) === status))
   return (
     <>
       <div className="filters card">
         <Select aria-label="Trạng thái hồ sơ" value={status} onChange={(e) => setPicked(e.target.value)}>
           <option value="mine">Chờ tôi xử lý ({mine})</option>
           <option value="">Tất cả ({rows.length})</option>
-          <Options items={Object.entries(DOSSIER).map(([k, v]) => [k, `${v.label} (${rows.filter((r) => r.status === k).length})`])} />
+          <Options items={names.map(([k, label]) => [k, `${label} (${rows.filter((r) => at(r) === k).length})`])} />
         </Select>
         <ScopeFilter units={state.units} value={scope} onChange={setScope} />
         {waiting.length > 0 && (
@@ -87,12 +103,13 @@ function Dossiers() {
           },
           {
             head: 'Tiến độ hồ sơ',
-            cell: ({ status: st, d, missing }) => (
+            cell: ({ s, status: st, d, missing }) => (
               <>
                 {st === 'partial' && <div>Đã gửi trước {Object.keys(d.parts).length} tiêu chí</div>}
                 {missing > 0 && `Còn ${missing} tiêu chí chưa đủ`}
                 {d?.submittedAt && !missing && st !== 'partial' && `Gửi ${fmtDate(d.submittedAt)}`}
-                {d?.reviewerId && <div>Thẩm định: {personName(state, d.reviewerId)}</div>}
+                {d?.step && <div>Chờ: {waitText(flow, voteState(state, s.code))}</div>}
+                {d?.reviewerId && <div>Thẩm định: {waiting.includes(s.code) ? 'cần phân công lại' : personName(state, d.reviewerId)}</div>}
                 {d?.reviewDue && ['submitted', 'reviewing'].includes(st) && (
                   <div className={d.reviewDue < todayISO() ? 'tone-text-critical' : 'muted'}>Hạn {fmtDate(d.reviewDue)}</div>
                 )}
@@ -136,7 +153,7 @@ function CrossModal({ codes, onClose }) {
       <p className="muted small">{codes.length} hồ sơ đã gửi, chưa có thẩm định viên. Hệ thống chia đều, không giao cho người đã làm hoặc gửi hồ sơ đó, và không giao cho người cùng đơn vị chủ trì (trừ Phòng QLCL). Đổi từng hồ sơ ở trang tiêu chuẩn.</p>
       <div className="form-grid">
         <PeoplePicker label="Thẩm định viên *" people={state.people.filter((p) => !['sysadmin', 'leader'].includes(p.role))} units={state.units} value={ids} onChange={setIds} />
-        <Field label="Hạn thẩm định *">
+        <Field label="Hạn thẩm định *" hint={pastDue({ due })}>
           <DateInput value={due} onChange={(e) => setDue(e.target.value)} />
         </Field>
       </div>
@@ -170,6 +187,7 @@ export function ScopePage() {
   const me = useMe()
   const [edit, setEdit] = useState(null)
   const [all, setAll] = useState(false)
+  const round = state.rounds.find((r) => r.id === state.activeRoundId)
   const list = STANDARDS.filter((s) => all || SCOPE_CODES.includes(s.code) || assignmentOf(state, s.code).scope || !assignmentOf(state, s.code).applicable)
   return (
     <div className="page">
@@ -177,7 +195,7 @@ export function ScopePage() {
         title="Phạm vi áp dụng"
         sub={
           <>
-            {STANDARDS.filter((s) => assignmentOf(state, s.code).applicable).length}/{STANDARDS.length} tiêu chuẩn áp dụng trong kỳ "{state.rounds.find((r) => r.id === state.activeRoundId)?.name}". Bật, tắt từng tiêu chí ở <a href="#/criteria">Bộ tiêu chí</a>.
+            {STANDARDS.filter((s) => assignmentOf(state, s.code).applicable).length}/{STANDARDS.length} tiêu chuẩn áp dụng trong kỳ "{round?.name}". Bật, tắt từng tiêu chí ở <a href="#/criteria">Bộ tiêu chí</a>.
           </>
         }
       >
@@ -228,15 +246,20 @@ export function ScopePage() {
             cell: ({ code }) => {
               const a = assignmentOf(state, code)
               const now = !!a.scope || !a.applicable || !SCOPE_CODES.includes(code)
+              const edits = canSetLead(me) && round?.status !== 'closed'
+              const locked = edits && scopeLocked(state, code)
               return (
+                <>
                 <div className="row-between">
                   <span className={`badge ${!now ? 's-review' : a.applicable ? 'b-dat' : 'b-kad'}`}>{!now ? 'Chưa rà soát' : a.applicable ? 'Áp dụng' : 'Không áp dụng'}</span>
-                  {canSetLead(me) && (
+                  {edits && !locked && (
                     <button type="button" className={`btn sm ${now ? 'ghost' : ''}`} aria-label={`${now ? 'Sửa' : 'Xác định'} phạm vi tiêu chuẩn ${code}`} onClick={() => setEdit(code)}>
                       {now && <Pencil size={13} />} {now ? 'Sửa' : 'Xác định'}
                     </button>
                   )}
                 </div>
+                {locked && <div className="muted small">{SCOPE_LOCKED}</div>}
+                </>
               )
             },
           },

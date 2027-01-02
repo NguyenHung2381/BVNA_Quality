@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useStore, useMe, canManageAll, saveBlock, uid } from '../store'
-import { trainees } from '../lib/roadmap'
+import { isHeld, trainees } from '../lib/roadmap'
 import { fmtDate, todayISO } from '../lib/rules'
 import { ask, say, Empty, DateInput, Field, Modal, PeoplePicker, ModalFoot, need } from './ui'
 
@@ -12,7 +12,7 @@ export default function Trainings({ milestone: m, onClose }) {
   const [form, setForm] = useState(null) // { s, base }: base là mốc lúc mở biểu mẫu
   const sessions = m.sessions || []
   const people = trainees(state)
-  const absent = people.filter((p) => !sessions.some((s) => s.people.includes(p.id)))
+  const absent = people.filter((p) => !sessions.some((s) => isHeld(s) && s.people.includes(p.id)))
   const s = form?.s
   const set = (k) => (e) => setForm({ ...form, s: { ...s, [k]: e.target.value } })
   const edit = (x) => setForm({ base: m, s: x })
@@ -28,6 +28,7 @@ export default function Trainings({ milestone: m, onClose }) {
   if (form)
     return (
       <Modal
+        key="form" // hộp khác với hộp danh sách bên dưới, không dùng chung trạng thái
         title={s.id ? 'Sửa buổi tập huấn' : 'Thêm buổi tập huấn'}
         onClose={() => setForm(null)}
         footer={
@@ -83,7 +84,7 @@ export default function Trainings({ milestone: m, onClose }) {
               <b>{x.title}</b>
               <div className="muted small">
                 {fmtDate(x.date)}
-                {x.place && `, ${x.place}`}, {x.people.length} người dự
+                {x.place && `, ${x.place}`}, {x.people.length} người dự{!isHeld(x) && ' (dự kiến, chưa tính là đã tập huấn)'}
               </div>
               {x.note && <div className="small">{x.note}</div>}
             </span>

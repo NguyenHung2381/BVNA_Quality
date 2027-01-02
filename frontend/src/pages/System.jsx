@@ -1,22 +1,26 @@
 import { useRef, useState, useMemo } from 'react'
 import { Download, Upload, Database, RotateCcw, BookOpen } from 'lucide-react'
-import { useStore, useMe, canManageAll, personName } from '../store'
-import { downloadJSON, readJSONFile, downloadExcel } from '../lib/export'
+import { useStore, useMe, canManageAll, actorName } from '../store'
+import { backupBlob, readBackup } from '../lib/backup'
+import { download, downloadJSON, downloadExcel } from '../lib/export'
 import { RISK, SAMPLE_MIN, fmtDateTime } from '../lib/rules'
 import { fold } from '../data/catalog'
-import { clearFiles, exportFiles, hasOldData, oldBackup } from '../lib/files'
+import { exportFiles, hasOldData, oldBackup } from '../lib/files'
+import { fmtSize } from '../lib/report'
+import { call } from '../lib/sync'
 import { DOSSIER } from '../lib/dossier'
-import { HistoryTable } from '../components/History'
+import { HistoryTable, factText } from '../components/History'
 import Rounds from '../components/Rounds'
-import { Table } from '../components/DataTable'
+import { Pager, Table, usePaging } from '../components/DataTable'
 import { ask, say, Tabs, SearchBox, PageHead, RiskMatrix, FileInput } from '../components/ui'
 
 const FLOW = [
-  ['1. Phân công', 'Phòng QLCL mở kỳ, chốt phạm vi, giao tiêu chuẩn. Khoa xác nhận và cử đầu mối từng tiêu chí.'],
-  ['2. Thực hiện', 'Khoa chia việc. Người làm nộp kết quả, minh chứng.'],
-  ['3. Tự đánh giá', 'Trưởng khoa xem minh chứng rồi chấm từng tiêu chí, chấm xong là duyệt. Chưa đủ thì trả lại đầu mối.'],
-  ['4. Thẩm định, phê duyệt', 'Khoa gửi hồ sơ tiêu chuẩn, gửi trước từng tiêu chí được. Phòng QLCL thẩm định, Ban Giám đốc quyết định tiêu chí cần khắc phục rồi phê duyệt.'],
-  ['5. Khắc phục', 'Khắc phục tiêu chí Ban Giám đốc đã quyết định, xác nhận hiệu quả.'],
+  ['1. Tạo đợt, quy trình', 'Phòng QLCL lập kỳ, vẽ quy trình xét duyệt của kỳ rồi mở kỳ. Không vẽ thì hồ sơ đi theo các bước mặc định.'],
+  ['2. Phân công', 'Phòng QLCL chốt phạm vi, giao tiêu chuẩn. Khoa xác nhận và cử đầu mối từng tiêu chí.'],
+  ['3. Thực hiện', 'Khoa chia việc. Người làm nộp kết quả, minh chứng.'],
+  ['4. Tự đánh giá', 'Trưởng khoa xem minh chứng rồi chấm từng tiêu chí, chấm xong là duyệt. Chưa đủ thì trả lại đầu mối.'],
+  ['5. Thẩm định, phê duyệt', 'Khoa gửi hồ sơ tiêu chuẩn, gửi trước từng tiêu chí được. Phòng QLCL thẩm định, Ban Giám đốc quyết định tiêu chí cần khắc phục rồi phê duyệt.'],
+  ['6. Khắc phục', 'Khắc phục tiêu chí Ban Giám đốc đã quyết định, xác nhận hiệu quả.'],
 ]
 const STEPS = [
   ['draft', 'Chưa có kết quả nào.'],
@@ -50,34 +54,50 @@ export function RoundsPage() {
   )
 }
 
+const LOG_LIMIT = 1000 // số dòng /api/state gửi kèm (server/app.js)
+const fetchLog = async () => (await call('GET', '/activity')).json()
+
 export function HistoryPage() {
   const { state } = useStore()
   const [logQ, setLogQ] = useState('')
+  const [older, setOlder] = useState(null) // cả nhật ký, tải khi người dùng bấm
   const log = useMemo(() => {
     const q = fold(logQ)
-    return state.activity.filter((a) => !q || fold(`${a.text} ${personName(state, a.userId)}`).includes(q))
-  }, [state, logQ])
+    const have = new Set(state.activity.map((a) => a.id))
+    return [...state.activity, ...(older || []).filter((a) => !have.has(a.id))].filter((a) => !q || fold(`${a.text} ${actorName(state, a)} ${factText(state, a)}`).includes(q))
+  }, [state, older, logQ])
+  const { top, from, perPage, pager } = usePaging(log.length, logQ)
   return (
     <div className="page">
       <PageHead title="Lịch sử nghiệp vụ" sub="Ai đổi gì, lúc nào, lý do gì. Bấm Đối chiếu để xem nội dung trước và sau." />
-      <section className="card tight">
+      {state.activity.length >= LOG_LIMIT && !older && (
+        <div className="banner inline">
+          Mới tải {LOG_LIMIT.toLocaleString('vi-VN')} dòng gần nhất, ô lọc và Excel chỉ gồm các dòng này.
+          <button className="btn sm" onClick={() => fetchLog().then(setOlder).catch((e) => say(`Không tải được: ${e.message}`))}>
+            Tải toàn bộ nhật ký
+          </button>
+        </div>
+      )}
+      <section className="card tight" ref={top}>
         <div className="filters pad">
           <SearchBox value={logQ} onChange={setLogQ} placeholder="Lọc nhật ký theo người, nội dung, mã tiêu chuẩn…" />
           <button
             className="btn sm"
             onClick={() =>
-              downloadExcel('Nhat-ky-thay-doi', { title: 'NHẬT KÝ THAY ĐỔI', header: ['Thời gian', 'Người thực hiện', 'Nội dung'], rows: log.map((a) => [fmtDateTime(a.at), personName(state, a.userId), a.text]) })
+              downloadExcel('Nhat-ky-thay-doi', { title: 'NHẬT KÝ THAY ĐỔI', header: ['Thời gian', 'Người thực hiện', 'Nội dung', 'Hệ thống ghi nhận'], rows: log.map((a) => [fmtDateTime(a.at), actorName(state, a), a.text, factText(state, a)]) })
             }
           >
             <Download size={14} /> Xuất Excel
           </button>
         </div>
-        <HistoryTable rows={log.slice(0, 300)} />
+        <HistoryTable rows={log.slice(from, from + perPage)} empty={logQ ? 'Không có dòng nào phù hợp' : undefined} />
+        {log.length > 0 && <Pager {...pager} noun="dòng" />}
       </section>
     </div>
   )
 }
 
+const BIG_BACKUP = 500 * 1024 * 1024
 const stamp = () => new Date().toLocaleString('sv-SE').slice(0, 16).replace(/[: ]/g, '-')
 
 export default function System() {
@@ -86,20 +106,29 @@ export default function System() {
   const admin = canManageAll(me)
   const [tab, setTab] = useState('data')
   const file = useRef()
+  const [busy, setBusy] = useState(false)
 
   const backup = async () => {
-    let files
-    try {
-      const docFiles = state.documents.flatMap((d) => [d, ...(d.versions || [])].map((v) => v.file).filter(Boolean))
-      const sampleFiles = Object.values(state.assessments).flatMap((r) => Object.values(r).flatMap((a) => (a.samples || []).flatMap((s) => s.files || [])))
-      const proofs = [...docFiles, ...sampleFiles, ...[...state.tasks, ...Object.values(state.work)].flatMap((x) => (x.report?.proofs || []).filter((p) => p.fileId))]
-      files = await exportFiles([...new Map(proofs.map((p) => [p.fileId, { id: p.fileId, name: p.name }])).values()])
-    } catch {
-      if (!(await ask('Sao lưu thiếu tệp', 'Không đọc được tệp minh chứng. Vẫn sao lưu phần dữ liệu còn lại?', { yes: 'Vẫn sao lưu' }))) return
-    }
-    downloadJSON(`TCCS-saoluu-${stamp()}.json`, { ...state, files })
+    const docFiles = state.documents.flatMap((d) => [d, ...(d.versions || [])].map((v) => v.file).filter(Boolean))
+    const sampleFiles = Object.values(state.assessments).flatMap((r) => Object.values(r).flatMap((a) => (a.samples || []).flatMap((s) => s.files || [])))
+    const proofs = [...docFiles, ...sampleFiles, ...[...state.tasks, ...Object.values(state.work), ...Object.values(state.coop || {}).flatMap((x) => Object.values(x.items))].flatMap((x) => (x.report?.proofs || []).filter((p) => p.fileId))]
+    const refs = [...new Map(proofs.map((p) => [p.fileId, { id: p.fileId, name: p.name, size: p.size || 0 }])).values()]
+    const size = refs.reduce((n, f) => n + f.size, 0)
+    if (size > BIG_BACKUP && !(await ask('Sao lưu ra tệp', `Minh chứng nặng ${fmtSize(size)}, trình duyệt có thể không đủ bộ nhớ để lưu hoặc khôi phục. Nên nhờ quản trị máy chủ sao lưu cơ sở dữ liệu bằng pg_dump (gồm cả minh chứng, xem README). Vẫn sao lưu ra tệp?`, { yes: 'Vẫn sao lưu' }))) return
+    const { files, missing } = await exportFiles(refs)
+    if (missing.length && !(await ask('Sao lưu thiếu tệp', `Không đọc được ${missing.length} trong ${refs.length} tệp minh chứng: ${missing.slice(0, 10).join('; ')}${missing.length > 10 ? ` và ${missing.length - 10} tệp khác` : ''}. Vẫn sao lưu dữ liệu và ${files.length} tệp còn lại?`, { yes: 'Vẫn sao lưu' }))) return
+    download(`TCCS-saoluu-${stamp()}.json`, backupBlob({ ...state, activity: await fetchLog() }, files))
   }
-  const run = (fn) => fn().catch((e) => say(`Không thực hiện được: ${e.message}`))
+  const run = async (fn, failed = 'Không thực hiện được') => {
+    setBusy(true)
+    await fn().catch((e) => say(`${failed}: ${e.message}`))
+    setBusy(false)
+  }
+  const restore = async (f) => {
+    const { data, files } = await readBackup(f)
+    if (!(await ask('Khôi phục', 'Khôi phục sẽ THAY THẾ toàn bộ dữ liệu của mọi người dùng bằng dữ liệu trong tệp. Người không có trong tệp sẽ mất tài khoản. Tiếp tục?', { danger: true }))) return
+    await api.replaceAll(data, files)
+  }
 
   return (
     <div className="page">
@@ -123,32 +152,23 @@ export default function System() {
               Dữ liệu dùng chung, lưu trên máy chủ của bệnh viện. Tệp sao lưu gồm cả minh chứng nên có thể lớn.
             </p>
             <div className="row-gap wrap">
-              <button className="btn primary" onClick={backup}>
+              <button className="btn primary" disabled={busy} onClick={() => run(backup, 'Không sao lưu được')}>
                 <Download size={16} /> Sao lưu ra tệp
               </button>
               {admin && (
                 <>
-                  <button className="btn" onClick={() => file.current.click()}>
+                  <button className="btn" disabled={busy} onClick={() => file.current.click()}>
                     <Upload size={16} /> Khôi phục từ tệp
                   </button>
                   <FileInput
                     ref={file}
                     accept="application/json,.json"
-                    onFiles={async ([f]) => {
-                      try {
-                        const data = await readJSONFile(f)
-                        if (!data.version || !data.assessments || !data.people) throw new Error('Tệp không đúng định dạng sao lưu của hệ thống')
-                        if (!(await ask('Khôi phục', 'Khôi phục sẽ THAY THẾ toàn bộ dữ liệu của mọi người dùng bằng dữ liệu trong tệp. Người không có trong tệp sẽ mất tài khoản. Tiếp tục?', { danger: true }))) return
-                        const { files, ...rest } = data
-                        await api.replaceAll(rest, files)
-                      } catch (err) {
-                        say('Không khôi phục được: ' + err.message)
-                      }
-                    }}
+                    onFiles={([f]) => run(() => restore(f), 'Không khôi phục được')}
                   />
                 </>
               )}
             </div>
+            {busy && <p className="small" role="status">Đang xử lý, đừng đóng trang…</p>}
             {hasOldData() && (
               <p className="small">
                 Trình duyệt này còn dữ liệu của phiên bản cũ, chưa có trên máy chủ.{' '}
@@ -169,7 +189,7 @@ export default function System() {
                 <button className="btn" onClick={async () => (await ask('Nạp dữ liệu minh họa', 'Thay TOÀN BỘ dữ liệu của mọi người dùng bằng dữ liệu minh họa? Nhân sự đã thêm và tài khoản của họ sẽ mất.', { danger: true })) && run(api.loadDemo)}>
                   Nạp dữ liệu minh họa
                 </button>
-                <button className="btn danger" onClick={async () => (await ask('Xóa toàn bộ dữ liệu', 'Xóa TOÀN BỘ kết quả đánh giá, công việc, văn bản, tệp minh chứng, nhân sự đã thêm và tài khoản của họ? Không thể hoàn tác nếu chưa sao lưu.', { danger: true })) && run(() => api.reset().then(clearFiles))}>
+                <button className="btn danger" onClick={async () => (await ask('Xóa toàn bộ dữ liệu', 'Xóa TOÀN BỘ kết quả đánh giá, công việc, văn bản, tệp minh chứng, nhân sự đã thêm và tài khoản của họ? Không thể hoàn tác nếu chưa sao lưu.', { danger: true })) && run(api.reset)}>
                   Xóa toàn bộ dữ liệu
                 </button>
               </div>
@@ -220,6 +240,7 @@ export default function System() {
           </section>
           <section className="card">
             <h3>Các bước của hồ sơ tự đánh giá</h3>
+            <p className="muted small">Dùng cho kỳ không vẽ quy trình riêng.</p>
             <Table className="compact" rows={STEPS} rowKey={([k]) => k} cols={[{ className: 'nowrap', cell: ([k]) => <span className={`badge ${DOSSIER[k].cls}`}>{DOSSIER[k].label}</span> }, { cell: ([, text]) => text }]} />
           </section>
           <section className="card">

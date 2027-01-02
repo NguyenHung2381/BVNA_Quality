@@ -1,20 +1,21 @@
 import { useMemo, useState } from 'react'
 import { Plus, Trash2, Send, Pencil, Check, Undo2 } from 'lucide-react'
-import { ask, say, DiscardModal, Modal, DateInput, Field, Avatar, Progress, StatusBadge, ResultBadge, PeoplePicker, Options, Select, need, Why } from './ui'
+import { ask, say, go, DiscardModal, Modal, DateInput, Field, Avatar, Progress, StatusBadge, ResultBadge, PeoplePicker, Options, Select, need, pastDue, Why } from './ui'
+import EffectModal from './EffectModal'
 import { FlowPanel, TaskActionModal } from './TaskFlow'
 import { ReportForm, ReportView, useReportFiles } from './Report'
 import { StepEditor, StepList, newStep } from './Steps'
-import { BAD_LINK, badLink, canSubmitReport, cleanReport, fileIdsOf, hasReport, NEED_REPORT, normReport } from '../lib/report'
+import { BAD_LINK, badLink, canSubmitReport, cleanReport, fileIdsOf, hasReport, NEED_REPORT, normReport, reportBlock } from '../lib/report'
 import { deleteFiles } from '../lib/files'
-import { getSnapshot } from '../lib/sync'
-import { childrenOf, closeBlock, countedSteps, descendantsOf, givenSteps, isHeadTask, isLeadTask, stepProgress, taskProgress, HEAD_ROLES } from '../lib/taskflow'
+import { getSnapshot, refresh } from '../lib/sync'
+import { childrenOf, closeBlock, countedSteps, descendantsOf, givenSteps, isHeadTask, isLeadTask, stepProgress, submitBlock, taskProgress, HEAD_ROLES } from '../lib/taskflow'
 
 const LEVEL_SHORT = { 1: 'Nhận thức và Cấu trúc', 2: 'Quy trình và Triển khai', 3: 'Kết quả và Thực hành tốt nhất' }
 import { STANDARDS, STD_BY_CODE, fold, critKey } from '../data/catalog'
 import { coopUnits, respOf } from '../lib/resp'
-import { assignBlock, fixDue } from '../lib/work'
+import { assignBlock, fixDue, fixLimitBlock, fixOwner } from '../lib/work'
 import { TASK_STATUS, TASK_PRIORITY, allCrits, critOf, critsOf, isHighRisk, isOverdue, riskOf, fmtDate, fmtDateTime, todayISO } from '../lib/rules'
-import { useStore, useMe, unitName, canManageAll, canAssignTo, canEditTask, canCloseTask, assignmentOf, personName, saveBlock, uid } from '../store'
+import { useStore, useMe, unitName, canManageAll, canAssignTo, canEditTask, canCloseTask, canConfirmEffect, isOrdered, assignmentOf, personName, saveBlock, uid } from '../store'
 
 export function newTask(state, preset = {}) {
   const code = preset.standardCode || ''
@@ -48,7 +49,7 @@ export function gapTask(state, me, code, no) {
   const head = state.people.find((p) => p.unitId === r.lead && HEAD_ROLES.includes(p.role)) || me
   return {
     ...newTask(state, { standardCode: code }),
-    title: `Khắc phục tiêu chí ${code}.${no}: ${text.slice(0, 80)}${text.length > 80 ? '…' : ''}`,
+    title: `Khắc phục tiêu chí ${code}.${no}: ${text.length > 80 ? `${text.slice(0, 80).replace(/\s+\S*$/, '')}…` : text}`,
     description: [x.gap && `Khoảng trống: ${x.gap}`, x.solution && `Giải pháp: ${x.solution}`].filter(Boolean).join('\n'),
     criteria: [no],
     capa: { cause: '', immediate: '', indicator: '', target: '' },
@@ -57,12 +58,21 @@ export function gapTask(state, me, code, no) {
       .split('\n')
       .filter((s) => s.trim())
       .map((s) => newStep(me.id, { text: s.trim() })),
-    assigneeId: x.ownerId || r.focal || head.id,
+    assigneeId: fixOwner(state, code, no) || head.id,
     unitId: r.lead || head.unitId,
     due: fixDue(state, code, no),
     priority: isHighRisk(riskOf(x.freq, x.impact)) ? 'high' : 'normal',
   }
 }
+
+const CAPA = [
+  ['cause', 'Nguyên nhân gốc', 'Vì sao chưa đáp ứng? Con người, quy trình, thiết bị, môi trường…'],
+  ['immediate', 'Biện pháp tức thời', 'Đã làm gì ngay để giảm nguy cơ?'],
+  ['solution', 'Giải pháp lâu dài', 'Thay đổi gì để không lặp lại?'],
+  ['resources', 'Nguồn lực cần có', 'VD: 2 nhân viên, kinh phí in bảng kiểm'],
+  ['indicator', 'Chỉ số đo hiệu quả', 'VD: tỷ lệ tuân thủ vệ sinh tay'],
+  ['target', 'Mục tiêu', 'VD: từ 80% trong 3 tháng liên tiếp'],
+]
 
 export default function TaskModal({ task: initial, onClose }) {
   const { state, api } = useStore()
@@ -82,17 +92,20 @@ export default function TaskModal({ task: initial, onClose }) {
   // việc đã giao mở ra ở dạng xem gọn; người giao bấm Sửa mới thấy biểu mẫu giao việc
   const [form, setForm] = useState(isNew)
   const [ret, setRet] = useState(false)
+  const [effect, setEffect] = useState(false)
   const [editSteps, setEditSteps] = useState(isNew)
   const [busy, setBusy] = useState(false)
   const files = useReportFiles(initial.report)
   const editable = isNew || canEditTask(me, initial)
   // Nội dung, người làm, hạn: chỉ người giao / trưởng đơn vị / QLCL sửa
   const owner = isNew || canCloseTask(me, initial)
+  const ordered = !isNew && isOrdered(state, me, initial)
   const live = state.tasks.find((x) => x.id === initial.id)
   const kids = childrenOf(state.tasks, initial.id)
   const parent = t.parentId && state.tasks.find((x) => x.id === t.parentId)
-  const showFlow = !!live && (kids.length > 0 || isHeadTask(state, live) || isLeadTask(state, live))
-  const blocked = closeBlock(state.tasks, initial, 'review')
+  const showFlow = !!live && (kids.length > 0 || (live.status !== 'done' && (isHeadTask(state, live) || isLeadTask(state, live))))
+  const draft = { ...initial, capa: t.capa, report: cleanReport(normReport(t.report)) }
+  const blocked = closeBlock(state.tasks, draft, 'review')
   const set = (k, v) => setT((x) => ({ ...x, [k]: v }))
   const std = STD_BY_CODE[t.standardCode]
   // tiêu chí không áp dụng thì không chọn thêm được, đã chọn từ trước vẫn hiện để bỏ
@@ -121,8 +134,10 @@ export default function TaskModal({ task: initial, onClose }) {
   const coop = std && coopUnits(state, t.standardCode, t.criteria)
   const coopPeople = coop ? state.people.filter((p) => coop.includes(p.unitId) || t.collaborators.includes(p.id)) : state.people
   const allowedStatus = Object.keys(TASK_STATUS).filter(
-    (s) => s === initial.status || ((s !== 'done' || canCloseTask(me, { ...t, createdBy: t.createdBy || me.id })) && !closeBlock(state.tasks, initial, s)),
+    (s) => s === initial.status || (!(isNew && ['review', 'done'].includes(s)) && (s !== 'done' || canCloseTask(me, { ...t, createdBy: t.createdBy || me.id })) && !submitBlock(state.tasks, draft, s)),
   )
+  // chọn trạng thái rồi mới gỡ kết quả, minh chứng
+  const statusBlock = !allowedStatus.includes(t.status) && (blocked || reportBlock(draft.report))
   const pickingHead = canManageAll(me) && !t.parentId
   const progress = kids.length ? taskProgress(live) : stepProgress(t)
   const counted = countedSteps(t)
@@ -138,22 +153,28 @@ export default function TaskModal({ task: initial, onClose }) {
   const report = normReport(t.report)
   const setReport = (fn) => setT((x) => ({ ...x, report: fn(normReport(x.report)) }))
   const ready = kids.length > 0 || canSubmitReport(cleanReport(report))
-  const dirty = JSON.stringify({ ...t, checklist: t.checklist.filter((c) => c.text.trim()) }) !== start
-  const [leaving, setLeaving] = useState(false)
-  const discard = () => {
+  // bước đang gõ dở ở ô "Thêm bước" cũng tính, bấm Lưu mà chưa nhấn Enter vẫn được ghi
+  const withTyped = () => (newItem.trim() ? [...t.checklist, { id: uid('c'), text: newItem.trim(), done: false }] : t.checklist)
+  const dirty = !!newItem.trim() || JSON.stringify({ ...t, checklist: t.checklist.filter((c) => c.text.trim()) }) !== start
+  const [leaving, setLeaving] = useState(null)
+  // to: việc cấp trên hoặc việc con mở tiếp sau khi đóng
+  const discard = (to) => {
     files.discarded()
     onClose()
+    if (to) go(`/tasks?open=${to}`)
   }
-  const close = () => (dirty ? setLeaving(true) : discard())
+  const leave = (to) => (dirty || comment.trim() ? setLeaving({ to }) : discard(to))
+  const close = () => leave()
 
   const save = async (submit) => {
     const taken = std && form ? t.criteria.filter(lockOf) : []
     if (taken.length) return say(`Tiêu chí ${taken.join(', ')} vừa được phân hoặc duyệt. Hãy bỏ chọn rồi lưu lại.`)
-    const left = submit ? counted.filter((c) => !c.done).length : 0
+    const left = submit && !kids.length ? counted.filter((c) => !c.done).length : 0
     if (left && !(await ask('Nộp nghiệm thu', `Còn ${left} nhiệm vụ cụ thể chưa đánh dấu xong. Vẫn nộp nghiệm thu?`))) return
+    if (!(await refresh())) return
     const live = getSnapshot().state.tasks.find((x) => x.id === initial.id) // có thể vừa thêm trao đổi trong lúc hỏi
     const assignee = state.people.find((p) => p.id === t.assigneeId)
-    const out = { ...t, checklist: t.checklist.filter((c) => c.text.trim()), comments: live?.comments || t.comments, history: live?.history || t.history, unitId: t.unitId || assignee?.unitId, progress: base.progress }
+    const out = { ...t, checklist: withTyped().filter((c) => c.text.trim()), comments: live?.comments || t.comments, history: live?.history || t.history, unitId: t.unitId || assignee?.unitId, progress: base.progress }
     if (!isNew) {
       const rep = cleanReport(report)
       if (hasReport(rep) || t.report) out.report = rep
@@ -165,6 +186,7 @@ export default function TaskModal({ task: initial, onClose }) {
     if (block) return say(block)
     if (!isNew) files.saved(out.report)
     api.saveTask(out, base)
+    send() // trao đổi gõ dở chưa bấm Gửi cũng được ghi
     onClose()
   }
 
@@ -178,12 +200,12 @@ export default function TaskModal({ task: initial, onClose }) {
   // giao cho người khác thì phải có nhiệm vụ cụ thể để tính tiến độ; việc cũ chưa ghi chỉ bị chặn khi sửa thông tin giao việc
   const needSteps = manage && !kids.length && !counted.length && (form || givenSteps(initial).length > 0)
   // việc chưa có hạn cũng vậy: người làm không sửa được hạn nên không chặn họ lưu, nộp
-  const invalid = (!form && report.proofs.some(badLink) && BAD_LINK) || need(!t.title.trim() && 'tên công việc', !t.assigneeId && 'người thực hiện', form && !t.due && 'hạn hoàn thành', needSteps && 'nhiệm vụ cụ thể')
+  const invalid = (!form && report.proofs.some(badLink) && BAD_LINK) || need(!t.title.trim() && 'tên công việc', !t.assigneeId && 'người thực hiện', form && !t.due && 'hạn hoàn thành', needSteps && 'nhiệm vụ cụ thể') || (form && ((t.start && t.start > t.due && 'Ngày bắt đầu phải trước hoặc đúng hạn hoàn thành') || ((isNew || t.due !== initial.due) && fixLimitBlock(state, t)) || statusBlock))
   const why = busy ? 'Đang tải tệp lên…' : invalid || (form ? !isNew && !dirty && 'Chưa có thay đổi để lưu' : blocked || (!ready && NEED_REPORT))
   const toggleStep = (c) => setT((x) => ({ ...x, checklist: x.checklist.map((y) => (y.id === c.id ? { ...y, done: !y.done } : y)) }))
   const addStep = () => {
     if (!newItem.trim()) return
-    set('checklist', [...t.checklist, { id: uid('c'), text: newItem.trim(), done: false }])
+    set('checklist', withTyped())
     setNewItem('')
   }
   const send = () => {
@@ -197,9 +219,10 @@ export default function TaskModal({ task: initial, onClose }) {
       wide
       title={isNew ? 'Giao công việc mới' : 'Chi tiết công việc'}
       onClose={close}
+      dirty={dirty || !!comment.trim()}
       footer={
         <>
-          {!isNew && canCloseTask(me, initial) && (
+          {!isNew && canCloseTask(me, initial) && !ordered && (
             <button
               className="btn danger ghost"
               onClick={async () => {
@@ -237,12 +260,18 @@ export default function TaskModal({ task: initial, onClose }) {
                 className="btn primary"
                 onClick={() => {
                   api.setTaskStatus(initial.id, 'done')
+                  send()
                   onClose()
                 }}
               >
                 <Check size={14} /> Nghiệm thu
               </button>
             </>
+          )}
+          {!form && canConfirmEffect(state.tasks, me, initial) && (
+            <button className="btn primary" onClick={() => setEffect(true)}>
+              <Check size={14} /> Xác nhận hiệu quả
+            </button>
           )}
         </>
       }
@@ -258,7 +287,7 @@ export default function TaskModal({ task: initial, onClose }) {
         })()}
       {t.parentId && (
         <div className="callout small resp-quote">
-          Thuộc nhiệm vụ <b>{!parent ? 'đã xóa' : canEditTask(me, parent) ? <a href={`#/tasks?open=${parent.id}`}>{parent.title}</a> : parent.title}</b>
+          Thuộc nhiệm vụ <b>{!parent ? 'đã xóa' : canEditTask(me, parent) ? <a href={`#/tasks?open=${parent.id}`} onClick={(e) => (e.preventDefault(), leave(parent.id))}>{parent.title}</a> : parent.title}</b>
           {initial.trackerId && ` · ${personName(state, initial.trackerId)} theo dõi tiến độ`}
         </div>
       )}
@@ -309,7 +338,7 @@ export default function TaskModal({ task: initial, onClose }) {
       {showFlow && (
         <div className="flow-section">
           <h3>{isLeadTask(state, live) ? 'Chia việc trong tổ' : 'Phân công trong khoa'}</h3>
-          <FlowPanel task={live} />
+          <FlowPanel task={live} inModal onOpen={(x) => leave(x.id)} />
         </div>
       )}
       {form && (
@@ -461,8 +490,8 @@ export default function TaskModal({ task: initial, onClose }) {
         <Field label="Bắt đầu">
           <DateInput value={t.start || ''} onChange={(e) => set('start', e.target.value)} />
         </Field>
-        <Field label="Hạn hoàn thành *">
-          <DateInput value={t.due || ''} onChange={(e) => set('due', e.target.value)} />
+        <Field label="Hạn hoàn thành *" hint={ordered ? `Chỉ ${personName(state, initial.createdBy)} (người giao) đổi được hạn` : pastDue(t)}>
+          <DateInput value={t.due || ''} disabled={ordered} onChange={(e) => set('due', e.target.value)} />
         </Field>
         <Field label="Độ ưu tiên">
           <Select value={t.priority} onChange={(e) => set('priority', e.target.value)}>
@@ -470,9 +499,9 @@ export default function TaskModal({ task: initial, onClose }) {
           </Select>
         </Field>
         </fieldset>
-        <Field label="Trạng thái" hint={blocked || (!allowedStatus.includes('done') ? 'Người giao việc / trưởng đơn vị nghiệm thu "Hoàn thành"' : '')}>
+        <Field label="Trạng thái" hint={blocked || (!isNew && !allowedStatus.includes('review') && reportBlock(draft.report)) || (!allowedStatus.includes('done') ? 'Người giao việc / trưởng đơn vị nghiệm thu "Hoàn thành"' : '')}>
           <Select value={t.status} onChange={(e) => set('status', e.target.value)}>
-            <Options items={allowedStatus.map((k) => [k, TASK_STATUS[k].label])} />
+            <Options items={Object.keys(TASK_STATUS).filter((k) => k === t.status || allowedStatus.includes(k)).map((k) => [k, TASK_STATUS[k].label])} />
           </Select>
         </Field>
         <Field label="Mục tiêu, kết quả cần đạt" full>
@@ -495,7 +524,7 @@ export default function TaskModal({ task: initial, onClose }) {
             )}
           </div>
         )}
-        {(manage || given.length > 0 || (canWork && initial.createdBy !== t.assigneeId)) && (
+        {(manage || given.length > 0 || (canWork && (initial.createdBy || me.id) !== t.assigneeId)) && (
           <div>
             <div className="row-between">
               <span className="field-label">
@@ -552,15 +581,9 @@ export default function TaskModal({ task: initial, onClose }) {
       {t.capa ? (
         <section className="goal-sec">
           <h3>Nguyên nhân và hiệu quả cải tiến</h3>
+          {!canWork && !CAPA.some(([k]) => t.capa[k]?.trim()) && <p className="muted small">Chưa ghi nguyên nhân, chỉ số đo.</p>}
           <fieldset disabled={!canWork} className="form-grid">
-            {[
-              ['cause', 'Nguyên nhân gốc', 'Vì sao chưa đáp ứng? Con người, quy trình, thiết bị, môi trường…'],
-              ['immediate', 'Biện pháp tức thời', 'Đã làm gì ngay để giảm nguy cơ?'],
-              ['solution', 'Giải pháp lâu dài', 'Thay đổi gì để không lặp lại?'],
-              ['resources', 'Nguồn lực cần có', 'VD: 2 nhân viên, kinh phí in bảng kiểm'],
-              ['indicator', 'Chỉ số đo hiệu quả', 'VD: tỷ lệ tuân thủ vệ sinh tay'],
-              ['target', 'Mục tiêu', 'VD: từ 80% trong 3 tháng liên tiếp'],
-            ].map(([k, label, placeholder]) => (
+            {CAPA.filter(([k]) => canWork || t.capa[k]?.trim()).map(([k, label, placeholder]) => (
               <Field key={k} label={label}>
                 <textarea rows={2} value={t.capa[k] || ''} placeholder={placeholder} onChange={(e) => set('capa', { ...t.capa, [k]: e.target.value })} />
               </Field>
@@ -608,7 +631,7 @@ export default function TaskModal({ task: initial, onClose }) {
               value={comment}
               aria-label="Nội dung trao đổi"
               onChange={(e) => setComment(e.target.value)}
-              placeholder="Viết trao đổi với người giao việc…"
+              placeholder="Viết trao đổi về việc này…"
               onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && send()}
             />
             <button type="button" aria-label="Gửi" title="Gửi" disabled={!comment.trim()} onClick={send}>
@@ -627,7 +650,16 @@ export default function TaskModal({ task: initial, onClose }) {
           }}
         />
       )}
-      {leaving && <DiscardModal onDiscard={discard} onClose={() => setLeaving(false)} />}
+      {effect && (
+        <EffectModal
+          task={initial}
+          onClose={(saved) => {
+            setEffect(false)
+            if (saved) onClose()
+          }}
+        />
+      )}
+      {leaving && <DiscardModal onDiscard={() => discard(leaving.to)} onClose={() => setLeaving(null)} />}
     </Modal>
   )
 }

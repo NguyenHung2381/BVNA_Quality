@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import pg from 'pg'
 import { LISTS, MAPS, NEWEST_FIRST, dropKad, isList, recordKey, splitAssessment } from '../frontend/src/lib/records.js'
 import { syncAll } from '../frontend/src/lib/taskflow.js'
+import { shapeIssue } from './shape.js'
 
 // Kết nối lấy từ PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE
 export const pool = new pg.Pool()
@@ -46,19 +47,33 @@ export function put(state, collection, id, data) {
   else delete map[id]
 }
 
-// assessments: mảng "<kỳ>/<tiêu chuẩn>" cần đọc kết quả chấm, bỏ trống là đọc hết
-export async function loadRecords(db, assessments) {
-  const { rows } = await db.query(
-    `select collection, id, data, version from records
-     where $1::text[] is null or collection <> 'assessments' or split_part(id, '#', 1) = any($1)
-     order by case when collection = any($2) then -seq else seq end`,
-    [assessments, NEWEST_FIRST],
-  )
+function build(rows) {
   const state = { ...Object.fromEntries(LISTS.map((c) => [c, []])), ...Object.fromEntries(MAPS.map((c) => [c, {}])), assessments: {} }
   for (const r of rows) put(state, r.collection, r.id, r.data)
   for (const r of state.rounds) state.assessments[r.id] ||= {}
   state.milestones.sort((a, b) => String(a.due).localeCompare(String(b.due)))
-  return { state: syncAll(dropKad(state)), rows: new Map(rows.map((r) => [recordKey(r), r])) }
+  return syncAll(dropKad(state))
+}
+
+// assessments: mảng "<kỳ>/<tiêu chuẩn>" hoặc "<tiêu chuẩn>" (mọi kỳ) cần đọc kết quả chấm, bỏ trống là đọc hết
+// use: phần dùng tiếp trạng thái, chạy ở đây để bản ghi hỏng sẵn trong cơ sở dữ liệu (sửa tay) không làm sập hệ thống với mọi người:
+// bỏ các bản ghi đó ra rồi chạy lại. rows vẫn đủ để không ai ghi đè lên chúng.
+export async function loadRecords(db, assessments, use = (state) => state) {
+  const { rows } = await db.query(
+    `select collection, id, data, version from records
+     where $1::text[] is null or collection <> 'assessments' or split_part(id, '#', 1) = any($1) or split_part(split_part(id, '#', 1), '/', 2) = any($1)
+     order by case when collection = any($2) then -seq else seq end`,
+    [assessments, NEWEST_FIRST],
+  )
+  const all = new Map(rows.map((r) => [recordKey(r), r]))
+  try {
+    return { state: use(build(rows)), rows: all }
+  } catch (e) {
+    const broken = new Map(rows.map((r) => [r, shapeIssue(r)]).filter(([, why]) => why))
+    if (!broken.size) throw e
+    console.error(`Bỏ qua ${broken.size} bản ghi hỏng:`, [...broken].map(([r, why]) => `${recordKey(r)} (${why})`).join('; '))
+    return { state: use(build(rows.filter((r) => !broken.has(r)))), rows: all }
+  }
 }
 
 export async function upsert(db, records, userId) {

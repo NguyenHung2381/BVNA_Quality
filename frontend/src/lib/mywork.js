@@ -1,8 +1,10 @@
 // Việc của tôi: gộp nhiệm vụ, mục tiêu làm đầu mối, yêu cầu hỗ trợ, hồ sơ và các quyết định đang chờ thành một danh sách, xếp theo "đang đến lượt ai"
 // todo: tôi phải làm · approve: chờ tôi duyệt · track: người khác đang làm, tôi theo dõi · sent: tôi đã nộp, chờ duyệt · done
 import { assignmentOf, canApproveWork, canConfirmEffect, canHandleSupport, canManageAll, canSetLead } from './perm.js'
-import { STANDARDS, fold } from '../data/catalog.js'
-import { dossierActions, dossierOf, dossierStatus, lastIssues, missingOf, undecided } from './dossier.js'
+import { STANDARDS, STD_BY_CODE, fold } from '../data/catalog.js'
+import { coopTodo } from './coop.js'
+import { dossierActions, dossierOf, dossierStatus, lastIssues, missingOf, reviewerOf, undecided, waitingOn } from './dossier.js'
+import { flowOf, stepOf } from './flow.js'
 import { ackDue, leadScopes, needsAck, supportScopes } from './resp.js'
 import { HEAD_ROLES, childrenOf, descendantsOf, flowStats } from './taskflow.js'
 import { WORK, supportOverdue, workDone } from './work.js'
@@ -28,7 +30,7 @@ function taskTab(me, t, kids) {
     if (joined) return 'sent'
   } else {
     if (mine) return kids.some((k) => k.status !== 'done') ? 'track' : 'todo'
-    if (joined) return 'todo'
+    if (joined) return 'track' // người phối hợp không cập nhật, nộp được (canEditTask)
   }
   // việc con đã nằm trong nhiệm vụ mẹ nên không lặp lại ở đây
   return !t.parentId && (t.trackerId === me.id || t.createdBy === me.id) ? 'track' : null
@@ -45,17 +47,27 @@ function critTab(me, c) {
 function dossierStep(state, me, code, round) {
   const d = dossierOf(state, code)
   const can = dossierActions(state, me, code)
-  if (can.includes('fix') && undecided(state, code).length) return ['approve', 'Quyết định khắc phục', 'Quyết định']
+  if (can.includes('fix') && undecided(state, code).length) return ['approve', 'Quyết định khắc phục', 'Quyết định', d.reviewDue]
+  if (d?.step && waitingOn(state, code).includes(me.id)) return ['approve', `${stepOf(flowOf(state), d.step).name}: hồ sơ`, 'Xử lý', d.reviewDue]
+  if (can.includes('vote') && d.votes?.[me.id]) return ['sent', `${stepOf(flowOf(state), d.step).name}: đã ghi ý kiến hồ sơ`, 'Xem']
   if (can.includes('approve')) return ['approve', 'Phê duyệt hồ sơ', 'Phê duyệt']
   if (d?.reviewerId === me.id && (can.includes('start') || can.includes('accept'))) return ['approve', 'Thẩm định hồ sơ', 'Thẩm định', d.reviewDue]
   if (d?.reviewerId === me.id && can.includes('bounce')) return ['approve', 'Thẩm định các tiêu chí đã gửi trước của hồ sơ', 'Thẩm định', d.reviewDue]
-  if (can.includes('assign') && !d.reviewerId) return ['approve', 'Phân công thẩm định hồ sơ', 'Phân công']
+  if (can.includes('assign') && !reviewerOf(state, d)) return ['approve', 'Phân công thẩm định hồ sơ', 'Phân công']
   if (!HEAD_ROLES.includes(me.role) || assignmentOf(state, code).lead !== me.unitId) return null
   const st = dossierStatus(state, code)
   if (lastIssues(d)) return ['todo', 'Bổ sung rồi gửi lại hồ sơ', 'Mở hồ sơ', round.date]
   if (['doing', 'partial'].includes(st) && can.includes('submit') && !missingOf(state, code).length) return ['todo', 'Đã đủ kết quả và căn cứ, gửi hồ sơ', 'Gửi hồ sơ', round.date]
   if (['submitted', 'reviewing', 'pending'].includes(st)) return ['sent', 'Hồ sơ đã gửi', 'Xem']
   return st === 'approved' ? ['done', 'Hồ sơ đã được phê duyệt', 'Xem'] : null
+}
+
+// Việc do quy tắc làm chung của kỳ (lib/coop.js)
+const COOP = {
+  support: ['todo', 'Nộp phần hỗ trợ', 'Nộp'],
+  agree: ['approve', 'Xác nhận kết quả khoa chủ trì chấm', 'Xác nhận'],
+  recheck: ['todo', 'Xem lại kết quả hai khoa lệch nhau', 'Xem lại'],
+  decide: ['approve', 'Quyết định kết quả hai khoa lệch nhau', 'Quyết định'],
 }
 
 // Các bước của quy trình đang chờ người này, ngoài nhiệm vụ, mục tiêu, hỗ trợ
@@ -71,9 +83,13 @@ function steps(state, me) {
   // việc chung của khoa: ai trong khoa cũng chấm được, xong hết thì tự mất
   const check = isScoring(round) && canFillCheck(me, me.unitId) && checkStats(checkRows(state))[me.unitId]
   if (check?.chua) push('step/check', 'todo', `Khoa tự đánh giá: còn ${check.chua}/${check.total} tiêu chí chưa chấm`, 'Chấm', '/unit-check?tab=fill', { due: round.date })
+  for (const { kind, code, nos } of coopTodo(state, me)) {
+    const [tab, title, act] = COOP[kind]
+    push(`step/coop/${kind}/${code}`, tab, `${title} ${nos.length} tiêu chí của ${code} ${STD_BY_CODE[code].title}`, act, `/standards/${code}?c=${nos[0]}`, { code, due: round.date })
+  }
   const scopes = leadScopes(state)
   const wait = scopes.filter((s) => s.lead === me.unitId && needsAck(s)).map(ackDue).sort()
-  if (me.role === 'manager' && wait.length) push('step/ack', 'todo', `Nhận hoặc trả lại ${wait.length} phạm vi được phân công chủ trì`, 'Mở', '/unit', { due: wait[0] })
+  if (HEAD_ROLES.includes(me.role) && wait.length) push('step/ack', 'todo', `Nhận hoặc trả lại ${wait.length} phạm vi được phân công chủ trì`, 'Mở', '/unit', { due: wait[0] })
   const moves = canSetLead(me) && me.role !== 'leader' ? scopes.filter((s) => s.ack?.status === 'transfer').length : 0
   if (moves) push('step/transfer', 'approve', `Xử lý ${moves} phần khoa trả lại`, 'Mở', '/assign?gap=transfer')
   const support = supportScopes(state)
@@ -81,13 +97,14 @@ function steps(state, me) {
   if (supWait) push('step/support-ack', 'todo', `Nhận hoặc từ chối ${supWait} phạm vi được phân công hỗ trợ`, 'Mở', '/unit')
   const declined = canSetLead(me) && me.role !== 'leader' ? support.filter((s) => s.ack?.status === 'rejected').length : 0
   if (declined) push('step/support-declined', 'approve', `Xử lý ${declined} phần khoa từ chối hỗ trợ`, 'Mở', '/assign')
-  for (const t of state.tasks) if (canConfirmEffect(me, t)) push(`step/capa/${t.id}`, 'approve', `Xác nhận hiệu quả: ${t.title}`, 'Mở', '/capa', { code: t.standardCode, person: t.assigneeId })
+  for (const t of state.tasks) if (canConfirmEffect(state.tasks, me, t)) push(`step/capa/${t.id}`, 'approve', `Xác nhận hiệu quả: ${t.title}`, 'Mở', `/tasks?open=${t.id}`, { opens: t, code: t.standardCode, person: t.assigneeId })
   if (canManageAll(me)) for (const r of state.rounds) if (r.status === 'draft') push(`step/round/${r.id}`, 'approve', `Mở kỳ "${r.name}"`, 'Mở', '/rounds')
   return out
 }
 
 function supportTab(me, q) {
   if (q.status === 'sent') return HEAD_ROLES.includes(me.role) && q.toUnit === me.unitId && canHandleSupport(me, q) ? 'approve' : null
+  if (q.status === 'rejected') return me.role === 'admin' && !q.arbitrated ? 'approve' : null // chờ Phòng QLCL phân xử
   if (q.assigneeId !== me.id) return null
   return { accepted: 'todo', done: 'done' }[q.status] || null
 }
@@ -107,11 +124,11 @@ export function myWork(state, me, list) {
   }
   const name = (id) => state.people.find((p) => p.id === id)?.name || ''
   const supports = state.support || []
-  // việc tạo từ yêu cầu hỗ trợ hiện chung một dòng với yêu cầu đó
-  const viaSupport = new Set(supports.filter((q) => q.assigneeId === me.id && q.status === 'accepted').map((q) => q.id))
+  // việc tạo từ yêu cầu hỗ trợ hiện chung một dòng với yêu cầu đó, cả khi đang làm và khi đã xong
+  const viaSupport = new Map(supports.filter((q) => q.assigneeId === me.id && ['accepted', 'done'].includes(q.status)).map((q) => [q.id, q.status === 'done']))
 
   for (const t of state.tasks) {
-    if (t.supportId && viaSupport.has(t.supportId) && t.assigneeId === me.id && t.status !== 'done') continue
+    if (t.assigneeId === me.id && viaSupport.get(t.supportId) === (t.status === 'done')) continue
     const kids = childrenOf(state.tasks, t.id)
     const tab = taskTab(me, t, kids)
     if (!tab) continue

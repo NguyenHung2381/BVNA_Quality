@@ -3,7 +3,7 @@ import { Plus, FileSpreadsheet, CalendarClock, MessageSquare, CheckSquare, Layou
 import { useStore, useMe, canEditTask, canCloseTask, unitName, personName, canManageAll } from '../store'
 import { TASK_STATUS, TASK_PRIORITY, isOverdue, fmtDate, daysLeft, pct, todayISO } from '../lib/rules'
 import { fold } from '../data/catalog'
-import { childrenOf, closeBlock, countedSteps, flowStats } from '../lib/taskflow'
+import { childrenOf, submitBlock, countedSteps, flowStats } from '../lib/taskflow'
 import { say, StatusBadge, Avatar, Progress, Tabs, go, SearchBox, Options, PageHead, Select } from '../components/ui'
 import DataTable from '../components/DataTable'
 import TaskModal, { newTask } from '../components/TaskModal'
@@ -22,12 +22,13 @@ export default function Tasks({ query }) {
     if (id) {
       const t = state.tasks.find((x) => x.id === id)
       if (t) setModal(t)
+      else say('Công việc này đã bị xóa hoặc bạn không có quyền xem.')
     }
     if (query.get('mine')) setF((x) => ({ ...x, scope: 'mine' }))
   }, [query.toString()])
 
   const list = useMemo(() => {
-    const q = fold(f.q)
+    const q = fold(f.q.trim())
     return state.tasks.filter((t) => {
       if (f.scope === 'mine' && t.assigneeId !== me.id && !t.collaborators?.includes(me.id)) return false
       if (f.scope === 'track' && t.trackerId !== me.id) return false
@@ -50,8 +51,8 @@ export default function Tasks({ query }) {
     setDragId(null)
     if (!t || t.status === status) return
     if (!canEditTask(me, t)) return say('Bạn không có quyền cập nhật công việc này.')
-    if (status === 'done' && !canCloseTask(me, t)) return say('Chỉ người giao việc / trưởng đơn vị / Phòng QLCL được nghiệm thu "Hoàn thành". Hãy chuyển sang "Chờ nghiệm thu".')
-    const block = closeBlock(state.tasks, t, status)
+    if (status === 'done' && !canCloseTask(me, t)) return say('Chỉ người giao việc / trưởng đơn vị / Phòng QLCL được nghiệm thu "Hoàn thành", người làm không tự nghiệm thu. Hãy chuyển sang "Chờ nghiệm thu".')
+    const block = submitBlock(state.tasks, t, status)
     if (block) return say(block)
     api.setTaskStatus(t.id, status)
   }
@@ -92,7 +93,7 @@ export default function Tasks({ query }) {
 
   return (
     <div className="page">
-      <PageHead title="Công việc" sub="Giao việc theo tiêu chuẩn/tiêu chí, theo dõi tiến độ và nghiệm thu. Kéo thả thẻ để đổi trạng thái.">
+      <PageHead title="Công việc" sub="Kéo thả thẻ để đổi trạng thái.">
         <div className="head-actions">
           <button className="btn" onClick={exportXls}>
             <FileSpreadsheet size={16} /> Xuất Excel
@@ -118,15 +119,15 @@ export default function Tasks({ query }) {
           ))}
         </div>
         <SearchBox value={f.q} onChange={(q) => setF({ ...f, q })} placeholder="Tìm công việc, mã tiêu chuẩn…" />
-        <Select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>
+        <Select aria-label="Lọc theo đơn vị" value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>
           <option value="">Mọi đơn vị</option>
           <Options items={state.units} />
         </Select>
-        <Select value={f.assignee} onChange={(e) => setF({ ...f, assignee: e.target.value })}>
+        <Select aria-label="Lọc theo người thực hiện" value={f.assignee} onChange={(e) => setF({ ...f, assignee: e.target.value })}>
           <option value="">Mọi người thực hiện</option>
           <Options items={state.people} />
         </Select>
-        <Select value={f.due} onChange={(e) => setF({ ...f, due: e.target.value })}>
+        <Select aria-label="Lọc theo thời hạn" value={f.due} onChange={(e) => setF({ ...f, due: e.target.value })}>
           <option value="">Mọi thời hạn</option>
           <option value="overdue">Quá hạn</option>
           <option value="week">Đến hạn trong 7 ngày</option>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Pencil, Plus } from 'lucide-react'
-import { useStore, useMe, canManageOrg, saveBlock } from '../store'
+import { useStore, useMe, canManageOrg, saveBlock, uid } from '../store'
 import { fold } from '../data/catalog'
 import { say, Modal, Field, SearchBox, ModalFoot, PageHead, Select, need } from '../components/ui'
 import DataTable from '../components/DataTable'
@@ -65,7 +65,7 @@ export default function Units() {
 function UnitModal({ u: init, onClose }) {
   const { state, api } = useStore()
   const [u, setU] = useState(init)
-  const taken = state.units.some((x) => x.id !== init.id && (x.code === u.code || (init.isNew && x.id === u.code)))
+  const taken = state.units.some((x) => x.id !== init.id && (x.code || (init.isNew && x.id)) === u.code)
   return (
     <Modal
       title={init.isNew ? 'Thêm khoa phòng' : 'Sửa khoa phòng'}
@@ -76,7 +76,8 @@ function UnitModal({ u: init, onClose }) {
           why={need(!u.code && 'mã khoa phòng', !u.name.trim() && 'tên khoa phòng') || (taken && 'Mã đã tồn tại')}
           onClick={() => {
             const { isNew, ...form } = u
-            const rest = isNew ? { ...form, id: u.code } : form
+            // khoa từng mang mã này vẫn giữ id cũ sau khi đổi mã
+            const rest = isNew ? { ...form, id: state.units.some((x) => x.id === u.code) ? uid(u.code) : u.code } : form
             const base = isNew ? undefined : init
             const block = saveBlock('units', rest, base)
             if (block) return say(block)

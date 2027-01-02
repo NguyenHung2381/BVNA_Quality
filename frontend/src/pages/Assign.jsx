@@ -1,12 +1,12 @@
 import { Fragment, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, UserCheck, X, ArrowRightLeft, Users, Split, Hourglass, Flag, Send } from 'lucide-react'
+import { ChevronDown, ChevronRight, UserCheck, X, Send } from 'lucide-react'
 import { useStore, useMe, canSetLead, canManageScope, unitName, personName } from '../store'
 import { STANDARDS, META, fold, CHAPTER_OPTIONS } from '../data/catalog'
-import { ACK_DAYS, RESP_MISSING, isUnsent, leadScopes, leaderOf, leadersOf, needsAck, respProgress, resolveResp, levelKey, critRespKey, scopeLabel, parseKey, supportScopes } from '../lib/resp'
+import { ACK_DAYS, RESP_MISSING, isUnsent, respAt, leadScopes, leaderOf, leadersOf, needsAck, respProgress, resolveResp, levelKey, critRespKey, scopeLabel, parseKey, supportScopes } from '../lib/resp'
 import { allWork, workDone, workloadMap } from '../lib/work'
 import { visibleCodes } from '../lib/view'
 import { WorkBadge, DueText, SupportRow } from '../components/Work'
-import { ask, NoteModal, Stat, Empty, SearchBox, Options, PageHead, flip, Select } from '../components/ui'
+import { ask, say, NoteModal, Stat, Empty, SearchBox, Options, PageHead, flip, Select } from '../components/ui'
 import RespModal from '../components/RespModal'
 import AckControl, { SupportUnits } from '../components/AckControl'
 import { Pager, usePaging } from '../components/DataTable'
@@ -41,6 +41,7 @@ export default function Assign({ query }) {
   const [bulkLeader, setBulkLeader] = useState('')
   const [bulkSupport, setBulkSupport] = useState('')
   const [view, setView] = useState(query?.get('view') || 'table')
+  const show = (g) => (setGap(g), setView('table')) // ô số liệu, nút đầu trang: về bảng đã lọc
 
   const seen = useMemo(() => visibleCodes(state, me), [state, me])
   const crits = useMemo(() => allWork(state).filter((c) => seen.has(c.code)), [state, seen])
@@ -59,6 +60,7 @@ export default function Assign({ query }) {
     return m
   }, [scopes])
 
+  const isSplit = (s) => s.scope !== 'std' && s.lead !== resolveResp(state, s.code).lead
   const unsent = scopes.filter((s) => isUnsent(s) && (!unit || s.lead === unit))
   const totals = {
     crit: crits.length,
@@ -67,7 +69,7 @@ export default function Assign({ query }) {
     noLeader: unsent.filter((s) => !leaderOf(state, s.code)).length, // phải có lãnh đạo chỉ đạo mới gửi được
     pending: scopes.filter(needsAck).length,
     transfer: scopes.filter((s) => s.ack?.status === 'transfer'),
-    split: scopes.filter((s) => s.scope !== 'std').length,
+    split: scopes.filter(isSplit).length,
   }
   const m1 = crits.filter((c) => c.level === 1 && c.applicable)
   const m1Rate = m1.length ? m1.filter((c) => c.focal).length / m1.length : 0
@@ -88,8 +90,8 @@ export default function Assign({ query }) {
     if (gap === 'unsent' && !sc.some(isUnsent)) return false
     if (gap === 'pending' && !sc.some(needsAck)) return false
     if (gap === 'transfer' && !sc.some((x) => x.ack?.status === 'transfer')) return false
-    if (gap === 'split' && !sc.some((x) => x.scope !== 'std')) return false
-    if (gap === 'review' && !cs.some((c) => ['review', 'sent', 'passed'].includes(c.status))) return false
+    if (gap === 'split' && !sc.some(isSplit)) return false
+    if (gap === 'review' && !cs.some((c) => ['review', 'sent', 'inflow', 'passed'].includes(c.status))) return false
     if (gap === 'overdue' && !cs.some((c) => c.overdue)) return false
     if (gap === 'blocker' && !cs.some((c) => c.w.blocker && !workDone(c.status))) return false
     return true
@@ -99,14 +101,16 @@ export default function Assign({ query }) {
   const selKeys = [...sel]
   const [askLead, setAskLead] = useState(false)
 
+  // tiêu chuẩn là cấp trên cùng, không có gì để kế thừa
+  const leadKeys = bulkLead === '__inherit' ? selKeys.filter((k) => parseKey(k).scope !== 'std') : selKeys
+  const noParent = selKeys.length - leadKeys.length
   const needLeader = !!bulkLead && bulkLead !== '__inherit' && !bulkLeader && selKeys.some((k) => !leaderOf(state, parseKey(k).code))
   const applyLead = (reason) => {
-    setAskLead(false)
     const what = [bulkLead && `khoa chủ trì ${bulkLead === '__inherit' ? '(về kế thừa)' : unitName(state, bulkLead)}`, bulkLeader && `lãnh đạo chỉ đạo ${personName(state, bulkLeader)}`].filter(Boolean)
     api.bulkResp(
-      selKeys,
-      { ...(bulkLead && { lead: bulkLead === '__inherit' ? null : bulkLead }), ...(bulkLeader && { leader: bulkLeader }) },
-      `Giao ${what.join(', ')} cho ${selKeys.length} mục. Lý do: ${reason}`,
+      bulkLeader ? selKeys : leadKeys,
+      (k) => ({ ...(bulkLead && leadKeys.includes(k) && { lead: bulkLead === '__inherit' ? null : bulkLead }), ...(bulkLeader && { leader: bulkLeader }) }),
+      `Giao ${what.join(', ')} cho ${(bulkLeader ? selKeys : leadKeys).length} mục. Lý do: ${reason}`,
     )
     setBulkLead('')
     setBulkLeader('')
@@ -114,14 +118,19 @@ export default function Assign({ query }) {
   }
   const applySupport = () => {
     if (!bulkSupport) return
-    api.bulkResp(
-      selKeys,
+    const keys = selKeys.filter((k) => {
+      const r = respAt(state, k)
+      return r.lead !== bulkSupport && !r.support.includes(bulkSupport)
+    })
+    if (keys.length < selKeys.length) say(`Bỏ qua ${selKeys.length - keys.length} mục vì ${unitName(state, bulkSupport)} đang chủ trì hoặc đã hỗ trợ.`)
+    if (keys.length) api.bulkResp(
+      keys,
       (k, d) => {
         const p = parseKey(k)
         const cur = p.scope === 'std' ? resolveResp(d, k).support : d.resp?.[k]?.support || []
         return { support: [...new Set([...cur, bulkSupport])] }
       },
-      `Thêm khoa hỗ trợ ${unitName(state, bulkSupport)} cho ${selKeys.length} mục`,
+      `Thêm khoa hỗ trợ ${unitName(state, bulkSupport)} cho ${keys.length} mục`,
     )
     setBulkSupport('')
     setSel(new Set())
@@ -201,14 +210,14 @@ export default function Assign({ query }) {
         title="Phân công"
         sub={
           <>
-            Ai chủ trì, ai đầu mối, khoa nào hỗ trợ cho từng tiêu chuẩn → mức → tiêu chí. Phân công ở tiêu chuẩn là mặc định; mức và tiêu chí chỉ ghi khi tách riêng.
+            Phân công ở tiêu chuẩn dùng chung cho mọi mức, tiêu chí bên trong; chỉ ghi riêng khi cần giao khác.
           </>
         }
       >
         {admin && unsent.length > 0 && (
           <div className="head-actions">
             {totals.noLeader > 0 && (
-              <button type="button" className="btn" onClick={() => setGap('noleader')}>
+              <button type="button" className="btn" onClick={() => show('noleader')}>
                 {totals.noLeader} phân công chưa có lãnh đạo, chưa gửi được
               </button>
             )}
@@ -224,25 +233,22 @@ export default function Assign({ query }) {
         )}
       </PageHead>
 
-      <div className="stats five">
+      <div className="stats">
         <Stat
           label="Tiêu chí có đầu mối"
           value={`${totals.focal.toLocaleString('vi-VN')}/${totals.crit.toLocaleString('vi-VN')}`}
           sub="người cụ thể chịu trách nhiệm"
-          icon={Users}
-          tone="blue"
-          onClick={() => setGap('nofocal')}
+          onClick={() => show('nofocal')}
         />
-        <Stat label="Phạm vi chờ khoa nhận" value={totals.pending} sub={totals.unsent.length ? `${totals.unsent.length} phạm vi chưa gửi` : 'khoa chủ trì chưa xác nhận'} icon={Hourglass} tone="warning-ink" onClick={() => setGap('pending')} />
-        <Stat label="Khoa trả lại" value={totals.transfer.length} sub="chờ QLCL xử lý" icon={ArrowRightLeft} tone="critical" onClick={() => setGap('transfer')} />
-        <Stat label="Mức / tiêu chí tách riêng" value={totals.split} sub="giao khác khoa của tiêu chuẩn" icon={Split} tone="muted" onClick={() => setGap('split')} />
+        <Stat label="Phạm vi chờ khoa nhận" value={totals.pending} sub={totals.unsent.length ? `${totals.unsent.length} phạm vi chưa gửi` : 'khoa chủ trì chưa xác nhận'} tone="warning-ink" onClick={() => show('pending')} />
+        <Stat label="Khoa trả lại" value={totals.transfer.length} sub="chờ QLCL xử lý" tone="critical" onClick={() => show('transfer')} />
+        <Stat label="Mức / tiêu chí tách riêng" value={totals.split} sub="giao khác khoa của tiêu chuẩn" onClick={() => show('split')} />
         <Stat
           label="Mức 1 có đầu mối"
           value={`${Math.round(m1Rate * 100)}%`}
           sub={`chỉ tiêu ≥ 90% trước tự đánh giá nền 28/02/2027`}
-          icon={Flag}
           tone={m1Rate >= 0.9 ? 'good' : 'warning-ink'}
-          onClick={() => setGap('nofocal')}
+          onClick={() => show('nofocal')}
         />
       </div>
 
@@ -315,15 +321,15 @@ export default function Assign({ query }) {
 
           <div className="filters card">
             <SearchBox value={q} onChange={setQ} placeholder="Tìm mã hoặc tên tiêu chuẩn…" />
-            <Select value={unit} onChange={(e) => setUnit(e.target.value)}>
-              <option value="">Mọi khoa (chủ trì hoặc hỗ trợ)</option>
+            <Select aria-label="Lọc theo khoa" value={unit} onChange={(e) => setUnit(e.target.value)}>
+              <option value="">Mọi khoa</option>
               <Options items={state.units} />
             </Select>
-            <Select value={chapter} onChange={(e) => setChapter(e.target.value)}>
+            <Select aria-label="Lọc theo chương" value={chapter} onChange={(e) => setChapter(e.target.value)}>
               <option value="">Mọi chương</option>
               <Options items={CHAPTER_OPTIONS} />
             </Select>
-            <Select value={gap} onChange={(e) => setGap(e.target.value)}>
+            <Select aria-label="Lọc theo trạng thái" value={gap} onChange={(e) => setGap(e.target.value)}>
               <Options items={GAPS} />
             </Select>
             {(q || unit || chapter || gap) && (
@@ -338,21 +344,21 @@ export default function Assign({ query }) {
           {admin && sel.size > 0 && (
             <div className="bulk-bar card">
               <b>Đã chọn {sel.size}</b>
-              <Select value={bulkLead} onChange={(e) => setBulkLead(e.target.value)}>
+              <Select aria-label="Khoa chủ trì" value={bulkLead} onChange={(e) => setBulkLead(e.target.value)}>
                 <option value="">Giao khoa chủ trì…</option>
                 <option value="__inherit">↺ Về kế thừa (bỏ tách riêng)</option>
                 <Options items={state.units} />
               </Select>
-              <Select value={bulkLeader} onChange={(e) => setBulkLeader(e.target.value)} title="Lãnh đạo chỉ đạo ghi cho cả tiêu chuẩn của mục đã chọn">
+              <Select aria-label="Lãnh đạo chỉ đạo" value={bulkLeader} onChange={(e) => setBulkLeader(e.target.value)} title="Lãnh đạo chỉ đạo ghi cho cả tiêu chuẩn của mục đã chọn">
                 <option value="">Giao lãnh đạo chỉ đạo…</option>
                 <Options items={leadersOf(state)} />
               </Select>
-              <button className="btn sm primary" disabled={(!bulkLead && !bulkLeader) || needLeader} onClick={() => setAskLead(true)}>
+              <button className="btn sm primary" disabled={((!bulkLead || !leadKeys.length) && !bulkLeader) || needLeader} onClick={() => setAskLead(true)}>
                 Áp dụng
               </button>
               {needLeader && <span className="small tone-text-warning-ink">Có tiêu chuẩn chưa có lãnh đạo, chọn lãnh đạo chỉ đạo trước.</span>}
-              {askLead && <NoteModal title={`Đổi phân công của ${sel.size} mục`} label="Lý do, căn cứ" required onSave={applyLead} onClose={() => setAskLead(false)} />}
-              <Select value={bulkSupport} onChange={(e) => setBulkSupport(e.target.value)}>
+              {noParent > 0 && <span className="small tone-text-warning-ink">{noParent} tiêu chuẩn giữ nguyên khoa chủ trì: chỉ mức, tiêu chí mới về kế thừa được.</span>}
+              <Select aria-label="Khoa hỗ trợ" value={bulkSupport} onChange={(e) => setBulkSupport(e.target.value)}>
                 <option value="">Thêm khoa hỗ trợ…</option>
                 <Options items={state.units} />
               </Select>
@@ -451,6 +457,7 @@ export default function Assign({ query }) {
           </section>
         </>
       )}
+      {askLead && <NoteModal title={`Đổi phân công của ${sel.size} mục`} label="Lý do, căn cứ" hint={bulkLead && `${bulkLead === '__inherit' ? `${leadKeys.length} mức, tiêu chí bỏ khoa riêng, về khoa chủ trì của cấp trên${noParent ? `; ${noParent} tiêu chuẩn giữ nguyên khoa chủ trì` : ''}` : 'Mục đổi sang khoa khác phải gửi lại để khoa mới nhận'}. Xác nhận và đầu mối của khoa cũ bị xóa.`} required onSave={applyLead} onClose={() => setAskLead(false)} />}
       {respKey && <RespModal respKey={respKey} onClose={() => setRespKey(null)} />}
     </div>
   )

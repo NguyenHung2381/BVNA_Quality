@@ -2,22 +2,24 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Plus, FileSpreadsheet, Printer, ChevronDown, ChevronRight, Wand2, Pencil, AlertTriangle, UserCheck, Paperclip, X } from 'lucide-react'
 import { useStore, useMe, assignmentOf, canApproveWork, canAssessCrit, canRequestSupport, canEditAssignment, canSetLead, canManageScope, isLocked, unitName, personName } from '../store'
 import { STD_BY_CODE, META, LEVEL_NAMES, critKey, phaseOf, SCOPE_CODES } from '../data/catalog'
-import { METHODS, SAMPLE_MIN, SAMPLE_PASS, allCrits, critSource, passBlock, passOf, passOk, passText, standardStats, RESULTS, FREQ, IMPACT, IMPACT_HINT, riskOf, isHighRisk, RISK, QUALITY, pct, fmtDate, isOverdue, todayISO } from '../lib/rules'
+import { METHODS, SAMPLE_MIN, SAMPLE_PASS, allCrits, critSource, passBlock, passOf, passOk, passText, settle, standardStats, dropText, rateText, RESULTS, FREQ, IMPACT, IMPACT_HINT, riskOf, isHighRisk, RISK, QUALITY, pct, daysLeft, fmtDate, isOverdue, todayISO } from '../lib/rules'
 import { Table } from '../components/DataTable'
 import { ask, say, DraftInput, RiskBadge, QualityBadge, PriorityTag, ResultBar, Tabs, Modal, DateInput, Field, StatusBadge, Empty, PeoplePicker, go, Options, ModalFoot, FileInput, ResultPicker, flip, Select, need } from '../components/ui'
 import TaskModal, { gapTask, newTask } from '../components/TaskModal'
 import { visibleCrits } from '../lib/view'
 import DossierPanel, { DossierBadge, FixBadge, ScopeModal } from '../components/Dossier'
-import { dossierOf, failedOf, withoutTask } from '../lib/dossier'
+import { dossierOf, failedOf, SCOPE_LOCKED, scopeLocked, withoutTask } from '../lib/dossier'
 import RespModal from '../components/RespModal'
 import AckControl, { ReqNote, SupportUnits } from '../components/AckControl'
 import { RESP_MISSING, leaderOf, leadersOf, respOf, respProgress, resolveResp, levelKey, critRespKey } from '../lib/resp'
 import { exportSelfAssessment } from './Reports'
 import { DocModal, newDoc, DOC_STATUS } from './Documents'
 import { WorkBadge, CritBar, WorkLog, SupportRow, SupportModal } from '../components/Work'
-import { assignBlock, stdDue, workStatus, workDue, workDone } from '../lib/work'
+import { FIX_DAYS, assignBlock, fixDue, fixOwner, stdDue, workStatus, workDue, workDone } from '../lib/work'
 import { HistoryTable } from '../components/History'
 import { CritReport, canReport } from '../components/CritModal'
+import CoopBlock from '../components/Coop'
+import { PAIRED_NOTE, isPaired } from '../lib/coop'
 import { ProofName, ReportView } from '../components/Report'
 import { fmtSize, hasReport, normReport } from '../lib/report'
 import { MAX_FILE, deleteFiles, openFile, putFiles } from '../lib/files'
@@ -182,7 +184,7 @@ export default function StandardDetail({ code, query }) {
                 <div className="muted small pad-y">Kết quả tự lưu khi nhập. Tiêu chí Không đạt chỉ cần ghi khoảng trống và mức nguy cơ; Ban Giám đốc quyết định khắc phục sau khi thẩm định xong.</div>
               )}
               {!editable && (
-                <div className="muted small pad-y">{locked ? 'Hồ sơ đã gửi thẩm định nên không sửa được kết quả. Thẩm định viên trả bổ sung thì mới sửa tiếp.' : 'Bạn đang xem ở chế độ chỉ đọc (chỉ trưởng đơn vị chủ trì đã nhận phân công, Phòng QLCL và Ban Giám đốc được chấm khi kỳ đang mở). Đầu mối nộp minh chứng ở từng tiêu chí để trưởng đơn vị chấm.'}</div>
+                <div className="muted small pad-y">{locked ? 'Hồ sơ đã gửi thẩm định nên không sửa được kết quả. Thẩm định viên trả bổ sung thì mới sửa tiếp.' : 'Chỉ xem. Trưởng đơn vị chủ trì đã nhận phân công, Phòng QLCL và Ban Giám đốc chấm được khi kỳ đang mở; đầu mối nộp minh chứng ở từng tiêu chí.'}</div>
               )}
               {[1, 2, 3]
                 .filter((l) => (!levelFilter || String(l) === levelFilter) && crits.some((c) => c.level === l))
@@ -200,8 +202,8 @@ export default function StandardDetail({ code, query }) {
                           <div className="small">{std.levels[l]}</div>
                         </div>
                         <div className="level-sum">
-                          <span className={passOk(c, need) ? 'tone-text-good' : ''} title={`Cần ${passText(need)}`}>Đạt {pct(pass)}</span>
-                          <span className={c.khongdat * 100 > Math.min(need.fail, 100 - need.pass) * c.total ? 'tone-text-critical' : ''}>KĐ {pct(fail)}</span>
+                          <span className={passOk(c, need) ? 'tone-text-good' : ''} title={`Cần ${passText(need)}`}>Đạt {rateText(pass)}</span>
+                          <span className={c.khongdat * 100 > Math.min(need.fail, 100 - need.pass) * c.total ? 'tone-text-critical' : ''}>Không đạt {rateText(fail)}</span>
                           <div style={{ width: 120 }}>
                             <ResultBar c={c} height={8} />
                           </div>
@@ -236,8 +238,8 @@ export default function StandardDetail({ code, query }) {
                                     ...(fixes[cr.no] && { capa: { cause: '', immediate: '', indicator: '', target: '' } }),
                                     title: `${fixes[cr.no] ? 'Khắc phục' : 'Thực hiện'} tiêu chí ${code}.${cr.no}`,
                                     description: [x.gap && `Khoảng trống: ${x.gap}`, x.solution && `Giải pháp: ${x.solution}`].filter(Boolean).join('\n'),
-                                    assigneeId: x.ownerId || resolveResp(state, code, cr.level, cr.no).focal || '',
-                                    due: x.due || workDue(state, code, cr.no).due || '',
+                                    assigneeId: fixOwner(state, code, cr.no) || '',
+                                    due: fixes[cr.no] ? fixDue(state, code, cr.no) : x.due || workDue(state, code, cr.no).due || '',
                                   }),
                                 )
                               }}
@@ -303,7 +305,6 @@ export default function StandardDetail({ code, query }) {
 
           {tab === 'history' && (
             <section className="card tight">
-              {history.length === 0 && <Empty title="Chưa có thay đổi" />}
               <HistoryTable rows={history} />
             </section>
           )}
@@ -366,11 +367,13 @@ export default function StandardDetail({ code, query }) {
                 {a.scope ? `. Căn cứ: ${a.scope.basis}` : '. Cần Phòng KHTH rà soát, đề xuất Ban Chỉ đạo xác định cho kỳ này.'}
               </div>
             )}
-            {round && canSetLead(me) && (
+            {round && round.status !== 'closed' && canSetLead(me) && (scopeLocked(state, code) ? (
+              <p className="muted small">{SCOPE_LOCKED}</p>
+            ) : (
               <button className="btn sm full-btn" onClick={() => setScope(true)}>
                 Xác định phạm vi áp dụng
               </button>
-            )}
+            ))}
           </section>
           <section className="card">
             <div className="card-head">
@@ -429,25 +432,42 @@ function sampleStatus(ok, total) {
 const SAMPLE_TONE = { empty: 'muted', invalid: 'critical', few: 'warning', pass: 'good', fail: 'critical' }
 const sampleId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
-// Chỉ ghi khi rời ô: gõ "10" không bị tính ở lúc mới gõ "1"
-function SampleNum({ value, onCommit, label, ...rest }) {
-  return (
+// Hai số đi cùng nhau nên chỉ ghi khi rời cả hai ô: đang sửa 8/10 thành 90/100 thì không bị tính ở lúc mới là 8/100
+function SampleInputs({ ok, total, invalid, onCommit }) {
+  const [typed, setTyped] = useState({}) // phần đang gõ
+  const saved = { sampleOk: ok ?? null, sampleTotal: total ?? null }
+  const commit = async (e) => {
+    const box = e.currentTarget
+    if (box.contains(e.relatedTarget)) return
+    const patch = Object.fromEntries(Object.entries(typed).map(([k, v]) => [k, v === '' ? null : Math.max(0, Math.floor(Number(v)) || 0)]))
+    if (Object.keys(patch).some((k) => patch[k] !== saved[k]) && (await onCommit(patch)) === false) return box.querySelector('input').focus()
+    setTyped({})
+  }
+  const input = (k, label, name) => (
     <label className="sample-num">
       <input
-        key={value ?? ''}
         type="number"
         min="0"
         step="1"
-        defaultValue={value ?? ''}
-        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-        onBlur={(e) => {
-          const v = e.target.value === '' ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)
-          if (v !== (value ?? null)) onCommit(v)
+        aria-label={name}
+        aria-invalid={k === 'sampleOk' && invalid}
+        value={typed[k] ?? saved[k] ?? ''}
+        onChange={(e) => setTyped({ ...typed, [k]: e.target.value })}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return
+          e.preventDefault() // phím này không được bấm luôn nút của hộp hỏi vừa hiện
+          e.currentTarget.blur()
         }}
-        {...rest}
       />
       <small>{label}</small>
     </label>
+  )
+  return (
+    <div className="sample-inputs" onBlur={commit}>
+      {input('sampleOk', 'mẫu đạt', 'Số mẫu đạt')}
+      <span className="sample-sep">/</span>
+      {input('sampleTotal', 'đã kiểm', 'Số mẫu đã kiểm')}
+    </div>
   )
 }
 
@@ -466,19 +486,19 @@ function SampleCheck({ a, status, onChange, onFiles, editable }) {
     latest.current = samples
   })
 
-  const saveSamples = (list, log) => {
-    const judged = list.filter((s) => s.ok != null)
-    onChange(
-      { samples: list, sampleOk: list.length ? judged.filter((s) => s.ok).length : null, sampleTotal: list.length ? judged.length : null },
-      log,
-    )
-  }
-  const patchSample = (id, patch) => saveSamples(samples.map((s) => (s.id === id ? { ...s, ...patch } : s)))
+  // change: danh sách cũ => mới. Trả về false nếu người dùng không đồng ý đổi kết quả
+  const saveSamples = (change) =>
+    onChange(() => {
+      const list = change(latest.current)
+      const judged = list.filter((s) => s.ok != null)
+      return { samples: list, sampleOk: list.length ? judged.filter((s) => s.ok).length : null, sampleTotal: list.length ? judged.length : null }
+    })
+  const patchSample = (id, patch) => saveSamples((list) => list.map((s) => (s.id === id ? { ...s, ...patch } : s)))
   const addSamples = (n) =>
-    saveSamples([...latest.current, ...Array.from({ length: n }, () => ({ id: sampleId(), ref: '', ok: null, note: '' }))])
+    saveSamples((list) => [...list, ...Array.from({ length: n }, () => ({ id: sampleId(), ref: '', ok: null, note: '' }))])
   const removeSample = async ({ id, files = [] }) => {
     if (files.length && !(await ask('Xóa mẫu', `Xóa mẫu này cùng ${files.length} tệp đính kèm?`, { danger: true }))) return
-    saveSamples(latest.current.filter((s) => s.id !== id))
+    if ((await saveSamples((list) => list.filter((s) => s.id !== id))) === false) return
     deleteFiles(files.map((f) => f.fileId)).catch(() => {})
   }
   const startDetail = async () => {
@@ -512,23 +532,19 @@ function SampleCheck({ a, status, onChange, onFiles, editable }) {
               {pending > 0 && <b className="is-muted">{pending} chưa chấm</b>}
             </span>
           ) : (
-            <div className="sample-inputs">
-              <SampleNum value={ok} label="mẫu đạt" aria-label="Số mẫu đạt" aria-invalid={kind === 'invalid'} onCommit={(v) => onChange({ sampleOk: v })} />
-              <span className="sample-sep">/</span>
-              <SampleNum value={total} label="đã kiểm" aria-label="Số mẫu đã kiểm" onCommit={(v) => onChange({ sampleTotal: v })} />
-            </div>
+            <SampleInputs ok={ok} total={total} invalid={kind === 'invalid'} onCommit={onChange} />
           )}
         </div>
         {rate != null && (
           <span className={`sample-rate is-${tone}`}>
-            {pct(rate)}
+            {rateText(rate)}
             <small>{ok}/{total}</small>
           </span>
         )}
       </header>
 
       {rate != null && (
-        <div className="sample-meter" role="img" aria-label={`Tỷ lệ đạt ${pct(rate)}, ngưỡng ${pct(SAMPLE_PASS)}`}>
+        <div className="sample-meter" role="img" aria-label={`Tỷ lệ đạt ${rateText(rate)}, ngưỡng ${pct(SAMPLE_PASS)}`}>
           <i className={`is-${tone}`} style={{ width: pct(rate) }} />
           <b style={{ left: pct(SAMPLE_PASS) }} title={`Ngưỡng ${pct(SAMPLE_PASS)}`} />
         </div>
@@ -674,9 +690,22 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
   const { state, api } = useStore()
   const me = useMe()
   const risk = riskOf(a.freq, a.impact)
-  const set = (patch, label) => api.setAssessment(code, cr.no, patch, label)
   // lý do quy tắc chưa cho ghi Đạt
   const block = passBlock(a, state.documents)
+  // patch: phần sửa, hoặc hàm trả về phần sửa. Sửa làm mất kết quả Đạt thì hỏi trước; trả về false nếu không lưu
+  const set = async (patch, label) => {
+    const get = typeof patch === 'function' ? patch : () => patch
+    const next = { ...a, ...get() }
+    if (!settle(next, state.documents).result && isPaired(state, code, cr.no)) {
+      say(PAIRED_NOTE)
+      return false
+    }
+    const drop = dropText(a, next, state.documents)
+    // bản ghi cũ vốn đã không đủ căn cứ: không hỏi, chỉ báo, để không mất phần vừa nhập
+    if (drop && block) say(drop)
+    else if (drop && !(await ask('Đổi kết quả tiêu chí', drop, { yes: 'Vẫn lưu', no: 'Quay lại', danger: true }))) return false
+    api.setAssessment(code, cr.no, get(), label)
+  }
   const w = state.work?.[critKey(code, cr.no)]
   const approving = w?.status === 'review' && canApproveWork(me, resp, w) // chấm xong là duyệt, kể cả giữ nguyên kết quả cũ
   const setResult = (r) => {
@@ -688,6 +717,11 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
     }
     setTried(false)
     const clear = a.result === r && !approving
+    // Không đạt còn phải ghi khoảng trống, mức nguy cơ nên mở sẵn chỗ nhập
+    if (r === 'khongdat' && !clear && !(a.gap && risk) && !open) {
+      onToggle()
+      setTab('fix')
+    }
     set({ result: clear ? null : r }, `Chấm${approving ? ', duyệt' : ''} tiêu chí ${code}.${cr.no}: ${clear ? 'xóa kết quả' : RESULTS[r].label}`)
   }
   const sample = sampleStatus(a.sampleOk, a.sampleTotal)
@@ -747,8 +781,8 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
           </div>
         </div>
         {(canSetLead(me) || canManageScope(me, resp.lead)) && (
-          <button type="button" className="btn sm ghost no-print" onClick={onResp} aria-label={`Phân công tiêu chí ${code}.${cr.no}`} title="Phân công riêng tiêu chí này">
-            <UserCheck size={14} /> Phân công
+          <button type="button" className="icon-btn subtle" onClick={onResp} aria-label={`Phân công tiêu chí ${code}.${cr.no}`} title="Phân công riêng tiêu chí này">
+            <UserCheck size={16} />
           </button>
         )}
         <ResultPicker label="Kết quả" value={a.result} disabled={!editable} onPick={setResult} />
@@ -756,13 +790,14 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
 
       {open && (
         <div className="crit-detail">
-          {/* sát nút Đ, để bấm Đ bị chặn là thấy ngay lý do */}
+          {/* sát nút Đạt, để bấm bị chặn là thấy ngay lý do */}
           {block && tried && (
             <div className="callout small warn-callout" role="alert">
               <b>Chưa ghi Đạt được.</b> {block.text}
             </div>
           )}
           <CritBar code={code} cr={cr} r={resp} openTasks={openTasks.length} onResp={onResp} onTask={onTask} />
+          <CoopBlock code={code} cr={cr} r={resp} a={a} />
           {(() => {
             const reqs = (state.support || []).filter((q) => q.code === code && q.nos?.includes(cr.no))
             const fixMissing = a.result === 'khongdat' && !(a.gap && risk)
@@ -850,7 +885,7 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
                 {suggest && suggest !== a.result && (
                   <div className="callout small">
                     Gợi ý theo quy tắc chấm: <b>{RESULTS[suggest].label}</b>
-                    {isHighRisk(risk) ? ' — nội dung chưa đáp ứng có nguy cơ Cao/Rất cao.' : ` — tỷ lệ mẫu đạt ${pct(sampleRate)}.`}{' '}
+                    {isHighRisk(risk) ? ' — nội dung chưa đáp ứng có nguy cơ Cao/Rất cao.' : ` — tỷ lệ mẫu đạt ${rateText(sampleRate)}.`}{' '}
                     {editable && (
                       <button type="button" className="btn sm" onClick={() => set({ result: suggest }, `Chấm tiêu chí ${code}.${cr.no}: ${RESULTS[suggest].label}`)}>
                         Áp dụng
@@ -962,7 +997,7 @@ function CriterionRow({ code, cr, a = {}, open, onToggle, editable, highlight, t
                                 </optgroup>
                               </Select>
                             </Field>
-                            <Field label="Thời hạn khắc phục" hint={!a.due && planDue ? `Để trống: theo hạn mục tiêu ${fmtDate(planDue)}` : ''}>
+                            <Field label="Thời hạn khắc phục" hint={a.due ? (risk === 'ratcao' && daysLeft(a.due) > FIX_DAYS ? `Nguy cơ Rất cao: khi giao việc hạn chỉ tối đa ${FIX_DAYS} ngày` : '') : isHighRisk(risk) ? `Để trống: trong ${FIX_DAYS} ngày từ khi giao việc, vì nguy cơ ${RISK[risk].label}` : planDue ? `Để trống: theo hạn mục tiêu ${fmtDate(planDue)}` : ''}>
                               <DateInput value={a.due || ''} onChange={(e) => set({ due: e.target.value })} />
                             </Field>
                           </div>

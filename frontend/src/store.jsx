@@ -3,14 +3,17 @@ import { DEFAULT_ASSIGN, UNIT_BY_ID, STD_BY_CODE } from './data/catalog'
 import { buildDemo } from './lib/demo'
 import { initialState } from './lib/initial'
 import { merge } from './lib/records'
-import { parseKey, respAt, scopeLabel } from './lib/resp'
-import { DIRECT_NOTE, canApproveWork, isUnitHead } from './lib/perm'
-import { applyDossier, dossierActions, dossierBlock, dossierKey, returnWork } from './lib/dossier'
+import { parseKey, resetInside, respAt, scopeLabel } from './lib/resp'
+import { DIRECT_NOTE, canApproveWork, canGrant, isUnitHead, ownPerms } from './lib/perm'
+import { clearFiles, restoreFile } from './lib/files'
+import { applyDossier, dossierActions, dossierBlock, dossierKey, isReturn, returnWork, scopeLocked } from './lib/dossier'
 import { applyCrits, applyImport, importSummary, scopeRounds, writeCrit } from './lib/criteria'
-import { settle, todayISO } from './lib/rules'
+import { RESULTS, passBlock, settle, todayISO } from './lib/rules'
 import { getSnapshot, importState, mutate, subscribe } from './lib/sync'
 import { cancelSupportTask, countedSteps, descendantsOf, finishSupport, rollup, syncAll, syncProgress } from './lib/taskflow'
 import { checkKey } from './lib/unitCheck'
+import { canAgree, canCoop, canDecide } from './lib/coop'
+import { cleanReport, normReport, reportBlock } from './lib/report'
 
 export * from './lib/perm'
 
@@ -34,11 +37,12 @@ function restore(saved) {
 }
 
 // Nạp thay toàn bộ dữ liệu; luôn giữ người đang đăng nhập để không tự khóa mình
-function replaceWith(s) {
+function keepMe(s) {
   const { state } = getSnapshot()
   const me = state.people.find((p) => p.id === state.currentUserId)
-  return importState({ ...s, people: [...s.people.filter((p) => p.id !== me.id), me] })
+  return { ...s, people: [...s.people.filter((p) => p.id !== me.id), me] }
 }
+const replaceWith = (s) => importState(keepMe(s))
 
 // Lưu cả biểu mẫu: gộp phần đã sửa so với base (bản lúc mở biểu mẫu) vào bản hiện tại.
 // Trả về lý do nếu không gộp được, để biểu mẫu giữ nguyên nội dung đang nhập.
@@ -71,6 +75,7 @@ const applyResp = (d, key, patch) => {
     const o = (d.overrides[key] ||= {})
     const before = { ...DEFAULT_ASSIGN[key], ...o }
     if ('lead' in patch && (patch.lead || null) !== (before.lead || null)) {
+      resetInside(d, key)
       o.lead = patch.lead || null
       delete r.ack
       delete r.sent
@@ -80,6 +85,7 @@ const applyResp = (d, key, patch) => {
     if ('due' in patch) o.due = patch.due || ''
   } else {
     if ('lead' in patch && (patch.lead || null) !== (r.lead || null)) {
+      resetInside(d, key)
       if (patch.lead) r.lead = patch.lead
       else delete r.lead
       delete r.ack
@@ -117,12 +123,11 @@ const pushTasks = (d, tasks) => {
   for (const t of tasks) d.tasks.unshift({ ...t, id: uid('t'), createdAt: now, updatedAt: now, createdBy: d.currentUserId })
 }
 // Kỳ mới luôn là dự thảo, Phòng QLCL hoặc Ban Giám đốc mở. copyFrom: kỳ cần sao chép kết quả
-const pushRound = (d, { copyFrom, ...round }) => {
-  const id = uid('r')
+const pushRound = (d, { id = uid('r'), copyFrom, ...round }) => {
   d.rounds.push({ ...round, id, status: 'draft', history: [{ at: new Date().toISOString(), by: d.currentUserId, status: 'draft' }] })
   d.activeRoundId ||= id
   d.assessments[id] = {}
-  for (const [k, { verifiedBy: _b, verifiedAt: _a, ...a }] of Object.entries(d.assessments[copyFrom] || {}))
+  for (const [k, { verifiedBy: _b, verifiedAt: _a, decided: _d, ...a }] of Object.entries(d.assessments[copyFrom] || {}))
     d.assessments[id][k] = settle(a, d.documents)
 }
 // Ghi tiến độ mục tiêu; mỗi lần đổi trạng thái ghi lịch sử. patch: { status, due, evidence, report, note, blocker }
@@ -152,10 +157,22 @@ const applyWork = (d, keys, patch) => {
   }
 }
 const linkOf = (key) => `#/standards/${parseKey(key).code}`
+// Phần khoa hỗ trợ đã làm của một tiêu chuẩn trong kỳ đang chọn, chưa có thì tạo
+const coopItems = (d, unit, code) => ((d.coop ||= {})[checkKey(d.activeRoundId, unit, code)] ||= { items: {} }).items
 
 const api = {
-  replaceAll: (s, files) => replaceWith({ ...restore(s), files }),
-  reset: () => replaceWith(initialState()),
+  // files: từ readBackup (lib/backup.js). Gửi hết minh chứng rồi mới thay dữ liệu: đứt giữa chừng thì dữ liệu cũ vẫn nguyên, làm lại được
+  replaceAll: async (s, files) => {
+    let data
+    try {
+      data = keepMe(restore(s))
+    } catch {
+      throw new Error('Tệp không đúng định dạng sao lưu của hệ thống')
+    }
+    for await (const f of files) await restoreFile(f)
+    return importState(data)
+  },
+  reset: () => replaceWith(initialState()).then(clearFiles),
   loadDemo: () => replaceWith(syncAll(buildDemo(initialState()))),
 
   // ----- đánh giá -----
@@ -166,11 +183,16 @@ const api = {
       const at = new Date().toISOString()
       const a = { ...(r[k] || {}), ...patch, updatedAt: at, updatedBy: d.currentUserId }
       const w = d.work?.[k]
+      const was = r[k]?.result
       if (patch.result) a.evidence ||= w?.evidence || '' // minh chứng nộp từ trước khi mở kỳ
       r[k] = settle(a, d.documents)
       // trưởng khoa chấm xong là duyệt luôn minh chứng đầu mối đã nộp
       const me = d.people.find((p) => p.id === d.currentUserId)
       if (patch.result && r[k].result === patch.result && w?.status === 'review' && canApproveWork(me, respAt(d, k), w)) applyWork(d, [k], { status: 'approved' })
+      // bỏ chấm thì minh chứng đầu mối nộp trở lại chờ khoa duyệt
+      const resp = respAt(d, k)
+      if (was && !r[k].result && ['approved', 'verified'].includes(w?.status) && !w.direct && resp.ackStatus === 'accepted' && canApproveWork(me, resp, w))
+        d.work[k] = { ...w, status: 'review', updatedAt: at, updatedBy: me.id, history: [...(w.history || []), { at, by: me.id, status: 'review', note: 'Bỏ kết quả đã chấm' }] }
     }, logText || `Cập nhật tiêu chí ${code}.${no}`, `#/standards/${code}`),
   // fn: danh sách tệp cũ => mới. Không đổi updatedAt: tệp tải xong lúc người dùng đang gõ, đổi sẽ xóa phần đang nhập ở tiêu chí.
   setSampleFiles: (round, code, no, sampleId, fn) =>
@@ -180,16 +202,21 @@ const api = {
       s.files = fn(s.files || [])
     }, `Cập nhật tệp của mẫu kiểm tra, tiêu chí ${code}.${no}`, `#/standards/${code}`),
   // ----- hồ sơ tự đánh giá -----
-  dossierAct: (code, action, payload = {}, label = '') =>
-    mutate((d) => {
+  dossierAct: (code, action, payload = {}, label = '') => {
+    const now = getSnapshot().state
+    const seen = now.dossiers[dossierKey(now.activeRoundId, code)]?.step
+    return mutate((d) => {
       const u = d.people.find((p) => p.id === d.currentUserId)
+      // người khác vừa làm hồ sơ sang bước mới: không ghi ý kiến nhầm vào bước chưa xem
+      if (d.dossiers[dossierKey(d.activeRoundId, code)]?.step !== seen) throw new Error('hồ sơ vừa chuyển sang bước khác')
       if (!dossierActions(d, u, code).includes(action)) throw new Error('hồ sơ đã chuyển bước hoặc bạn không có quyền')
       const block = dossierBlock(d, code, action, { ...payload, by: u.id })
       if (block) throw new Error(block)
       d.dossiers[dossierKey(d.activeRoundId, code)] = applyDossier(d, u, code, action, payload)
-      if (action === 'return' || action === 'bounce') Object.assign(d.work, returnWork(d, u, code, payload.issues))
+      if (isReturn(d, action)) Object.assign(d.work, returnWork(d, u, code, payload.issues))
       if (action === 'fix') pushTasks(d, payload.tasks)
-    }, `${label} hồ sơ tiêu chuẩn ${code}${payload.note ? `: ${payload.note}` : ''}`, `#/standards/${code}`),
+    }, `${label} hồ sơ tiêu chuẩn ${code}${payload.note ? `: ${payload.note}` : ''}`, `#/standards/${code}`)
+  },
   // picks: { mã tiêu chuẩn: id thẩm định viên }; hồ sơ vừa chuyển bước thì bỏ qua
   assignReviews: (picks, reviewDue) =>
     mutate((d) => {
@@ -212,13 +239,71 @@ const api = {
       const verb = !patch.status ? 'Cập nhật' : patch.status === 'closed' ? 'Chốt' : r.status === 'closed' ? 'Mở lại' : 'Mở'
       return `${verb} kỳ đánh giá "${r.name}"${note ? `: ${note}` : ''}`
     }),
+  // flow trống: về các bước mặc định. done: gọi khi máy chủ đã nhận
+  setFlow: (id, flow, done) =>
+    mutate((d) => {
+      const r = d.rounds.find((x) => x.id === id)
+      if (flow) r.flow = flow
+      else delete r.flow
+    }, (prev) => `${flow ? 'Lưu' : 'Bỏ'} quy trình xét duyệt của kỳ "${prev.rounds.find((x) => x.id === id).name}"`, `#/flow?r=${id}`, done),
   deleteRound: (id) =>
     mutate((d) => {
       d.rounds = d.rounds.filter((x) => x.id !== id)
       delete d.assessments[id]
-      for (const map of [d.dossiers, d.unitChecks]) for (const k of Object.keys(map)) if (k.startsWith(`${id}/`)) delete map[k]
+      for (const map of [d.dossiers, d.unitChecks, d.coop || {}]) for (const k of Object.keys(map)) if (k.startsWith(`${id}/`)) delete map[k]
       if (d.activeRoundId === id) d.activeRoundId = d.rounds[d.rounds.length - 1]?.id
     }, 'Xóa kỳ đánh giá'),
+
+  // ----- quy tắc làm chung của kỳ (lib/coop.js) -----
+  // rules trống: về cách làm mặc định
+  setRules: (roundId, rules) =>
+    mutate((d) => {
+      const r = d.rounds.find((x) => x.id === roundId)
+      if (rules) r.rules = rules
+      else delete r.rules
+    }, (prev) => `${rules ? 'Lưu' : 'Bỏ'} quy tắc làm chung của kỳ "${prev.rounds.find((x) => x.id === roundId).name}"`, '#/rounds'),
+  // Khoa hỗ trợ nộp phần của mình; nos dùng chung một báo cáo
+  submitCoop: (unit, code, nos, report) =>
+    mutate((d) => {
+      const u = d.people.find((p) => p.id === d.currentUserId)
+      const at = new Date().toISOString()
+      const clean = cleanReport(normReport(report))
+      if (reportBlock(clean)) throw new Error(reportBlock(clean))
+      if (!nos.every((no) => canCoop(d, u, unit, code, no))) throw new Error('hồ sơ đã gửi, kỳ đã đóng hoặc khoa không còn hỗ trợ tiêu chí này')
+      const items = coopItems(d, unit, code)
+      for (const no of nos) items[no] = { ...items[no], report: clean, by: u.id, at, doneAt: at }
+    }, (prev) => `${unitName(prev, unit)} nộp phần hỗ trợ tiêu chí ${nos.map((no) => `${code}.${no}`).join(', ')}`, `#/standards/${code}`),
+  // Trưởng khoa hỗ trợ xác nhận kết quả đang thấy trên màn hình
+  // seen: kết quả từng tiêu chí lúc người dùng xem
+  agreeCoop: (unit, code, nos, { ok, note = '', seen }) => {
+    return mutate((d) => {
+      const u = d.people.find((p) => p.id === d.currentUserId)
+      const at = new Date().toISOString()
+      const graded = d.assessments[d.activeRoundId] || {}
+      if (!ok && !note.trim()) throw new Error('cần ghi lý do không đồng ý')
+      if (nos.some((no, i) => graded[`${code}#${no}`]?.result !== seen[i])) throw new Error('khoa chủ trì vừa đổi kết quả, hãy xem lại')
+      if (!nos.every((no) => canAgree(d, u, unit, code, no))) throw new Error('hồ sơ đã gửi, kỳ đã đóng hoặc khoa chủ trì chưa chấm')
+      const items = coopItems(d, unit, code)
+      nos.forEach((no, i) => {
+        items[no] = { ...items[no], agree: { ok, result: seen[i], ...(note.trim() && { note: note.trim() }), by: u.id, at } }
+      })
+    }, (prev) => `${unitName(prev, unit)} ${ok ? 'đồng ý' : 'không đồng ý'} kết quả tiêu chí ${nos.map((no) => `${code}.${no}`).join(', ')}${note.trim() ? `: ${note.trim()}` : ''}`, `#/standards/${code}`)
+  },
+  // Phòng QLCL quyết định khi hai khoa lệch nhau. Giữ nguyên kết quả thì không tính là người chấm, vẫn thẩm định được hồ sơ
+  decideCrit: (code, no, result, note) =>
+    mutate((d) => {
+      const u = d.people.find((p) => p.id === d.currentUserId)
+      if (!note?.trim()) throw new Error('cần ghi lý do quyết định')
+      if (!canDecide(d, u, code, no)) throw new Error('hai khoa không còn lệch nhau hoặc hồ sơ đã gửi')
+      const at = new Date().toISOString()
+      const graded = d.assessments[d.activeRoundId]
+      const k = `${code}#${no}`
+      const a = { ...graded[k], decided: { result, note: note.trim(), by: u.id, at } }
+      if (a.result !== result) Object.assign(a, { result, updatedAt: at, updatedBy: u.id, ...(result === 'khongdat' && !a.gap?.trim() && { gap: note.trim() }) })
+      const block = result === 'dat' && passBlock(a, d.documents)
+      if (block) throw new Error(block.text)
+      graded[k] = a
+    }, `Phòng QLCL quyết định kết quả tiêu chí ${code}.${no}: ${RESULTS[result]?.label}. ${note}`, `#/standards/${code}`),
 
   // ----- khoa tự đánh giá -----
   // picks: { mã tiêu chuẩn: [số tiêu chí] }; on = false là bỏ phân, xóa luôn kết quả khoa đã chấm
@@ -248,6 +333,7 @@ const api = {
   setOverride: (code, patch, logText) =>
     mutate((d) => {
       const before = { ...DEFAULT_ASSIGN[code], ...(d.overrides[code] || {}) }
+      if ('lead' in patch && (patch.lead || null) !== (before.lead || null)) resetInside(d, code)
       d.overrides[code] = { ...(d.overrides[code] || {}), ...patch }
       if ('lead' in patch && (patch.lead || null) !== (before.lead || null) && d.resp?.[code]) {
         delete d.resp[code].ack
@@ -261,7 +347,7 @@ const api = {
     mutate((d) => {
       const o = (d.overrides[code] ||= {})
       const decision = { ...s, by: d.currentUserId, at: new Date().toISOString() }
-      o.scopes = { ...o.scopes, ...Object.fromEntries(scopeRounds(d).map((id) => [id, decision])) }
+      o.scopes = { ...o.scopes, ...Object.fromEntries(scopeRounds(d).filter((id) => !scopeLocked(d, code, id)).map((id) => [id, decision])) }
     }, `Xác định tiêu chuẩn ${code} ${s.applicable ? 'áp dụng' : 'không áp dụng'}: ${s.basis}`, `#/standards/${code}`),
 
   // Bật, tắt từng tiêu chí ở Bộ tiêu chí. picks: { mã tiêu chuẩn: [số tiêu chí] }
@@ -331,7 +417,7 @@ const api = {
           applyResp(d, key, { sent: stamp })
         } else applyResp(d, key, { ack: { ...stamp, status: 'kept', kept: true, note, lead } })
       },
-      `${to ? `Chuyển sang ${UNIT_BY_ID[to]?.name || to}` : 'Giữ nguyên'} chủ trì ${scopeLabel(key)}${note ? `: ${note}` : ''}`,
+      (prev) => `${to ? `Chuyển sang ${unitName(prev, to)}` : 'Giữ nguyên'} chủ trì ${scopeLabel(key)}${note ? `: ${note}` : ''}`,
       '#/assign',
     ),
 
@@ -352,7 +438,7 @@ const api = {
         d.support ||= []
         d.support.unshift({ ...q, id: uid('s'), status: 'sent', createdBy: d.currentUserId, createdAt: at, history: [{ at, by: d.currentUserId, status: 'sent' }] })
       },
-      `Gửi yêu cầu hỗ trợ ${q.code} đến ${UNIT_BY_ID[q.toUnit]?.name || q.toUnit}`,
+      (prev) => `Gửi yêu cầu hỗ trợ ${q.code} đến ${unitName(prev, q.toUnit)}`,
       '#/unit?tab=support',
     ),
   // action: accept {assigneeId, createTask, checklist} | reject {reason} | done {result} | cancel | resend {note} (QLCL phân xử) | close (QLCL đồng ý từ chối)
@@ -373,7 +459,7 @@ const api = {
             d.tasks.unshift({
               id: tid,
               title: `Hỗ trợ ${q.code}: ${q.content}`.slice(0, 160),
-              description: `Yêu cầu hỗ trợ từ ${UNIT_BY_ID[q.fromUnit]?.name || q.fromUnit}.\n${q.content}`,
+              description: `Yêu cầu hỗ trợ từ ${unitName(d, q.fromUnit)}.\n${q.content}`,
               standardCode: q.code,
               criteria: [...(q.nos || [])],
               unitId: q.toUnit,
@@ -381,7 +467,7 @@ const api = {
               collaborators: [],
               priority: 'normal',
               status: 'todo',
-              start: todayISO(),
+              start: q.due && q.due < todayISO() ? q.due : todayISO(), // hạn đã qua thì không để ngày bắt đầu sau hạn
               due: q.due || '',
               progress: 0,
               checklist: extra.checklist || [],
@@ -464,7 +550,7 @@ const api = {
             collaborators: [],
             priority: p.priority,
             status: 'todo',
-            start: todayISO(),
+            start: x.due && x.due < todayISO() ? x.due : todayISO(), // phân công muộn: hạn cấp trên giao đã qua
             progress: 0,
             checklist: [],
             comments: [],
@@ -604,9 +690,12 @@ const api = {
   // ----- nhân sự -----
   savePerson: (p, base) =>
     mutate((d) => {
-      const i = mergeInto(d.people, p, base)
-      if (i >= 0) d.people[i] = { ...d.people[i], placeholder: false }
-      else d.people.push({ ...p, id: uid('u') })
+      const me = d.people.find((x) => x.id === d.currentUserId)
+      // người không được bật, tắt quyền riêng thì giữ nguyên phần đó
+      const form = canGrant(me) && p.id !== me.id ? { ...p, perms: ownPerms(p.role, p.perms) } : p
+      const i = mergeInto(d.people, form, base)
+      if (i < 0) d.people.push({ ...form, id: uid('u') })
+      else if (p.name !== base.name) d.people[i] = { ...d.people[i], placeholder: false }
       // tổ chỉ còn hiệu lực khi tổ trưởng còn giữ vai trò và cùng khoa
       for (const x of d.people) if (x.leadId && !(x.role === 'member' && d.people.some((l) => l.id === x.leadId && l.role === 'teamlead' && l.unitId === x.unitId))) delete x.leadId
     }, `Lưu nhân sự ${p.name}`, '#/people'),
@@ -614,7 +703,7 @@ const api = {
     mutate((d) => {
       d.people = d.people.filter((x) => x.id !== id)
       for (const x of d.people) if (x.leadId === id) delete x.leadId
-    }, 'Xóa nhân sự', '#/people'),
+    }, (prev) => `Xóa nhân sự ${personName(prev, id)}`, '#/people'),
   saveUnit: (u, base, logText) =>
     mutate((d) => {
       if (mergeInto(d.units, u, base) < 0) d.units.push(u)
@@ -629,6 +718,8 @@ const api = {
       d.milestones.sort((a, b) => a.due.localeCompare(b.due))
       if (round) pushRound(d, { ...round, milestone: id })
     }, `Cập nhật mốc "${m.title}"${round ? `, lập dự thảo đợt "${round.name}"` : ''}`, '#/roadmap'),
+  // đợt đánh giá đã lập cho mốc vẫn giữ
+  deleteMilestone: (m) => mutate((d) => { d.milestones = d.milestones.filter((x) => x.id !== m.id) }, `Xóa mốc "${m.title}"`, '#/roadmap'),
 }
 
 export function useStore() {
@@ -644,4 +735,6 @@ export function useMe() {
 
 export const unitName = (state, id) => state.units.find((u) => u.id === id)?.name || UNIT_BY_ID[id]?.name || id || '—'
 export const personName = (state, id) => state.people.find((p) => p.id === id)?.name || '—'
+// Người làm ghi trong nhật ký, kể cả người đã bị xóa
+export const actorName = (state, a) => state.people.find((p) => p.id === a.userId)?.name || a.userName || '—'
 export const stdTitle = (code) => STD_BY_CODE[code]?.title || ''

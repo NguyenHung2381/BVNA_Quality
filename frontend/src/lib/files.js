@@ -3,8 +3,9 @@ import { fmtSize } from './report'
 import { call, serial } from './sync'
 export const MAX_FILE = 20 * 1024 * 1024
 
-export async function putFile(file) {
-  const res = await call('POST', '/files', file, { 'X-File-Name': encodeURIComponent(file.name), 'Content-Type': file.type || 'application/octet-stream' })
+// id: mã cũ của tệp, khi khôi phục từ bản sao lưu
+export async function putFile(file, id) {
+  const res = await call(id ? 'PUT' : 'POST', id ? `/files/${encodeURIComponent(id)}` : '/files', file, { 'X-File-Name': encodeURIComponent(file.name), 'Content-Type': file.type || 'application/octet-stream' })
   return (await res.json()).id
 }
 
@@ -52,14 +53,30 @@ const toDataURL = (blob) =>
     r.onerror = () => fail(r.error)
     r.readAsDataURL(blob)
   })
-// list: [{ id, name }]
+// list: [{ id, name }]. files: mỗi tệp một Blob để không giữ hết trong bộ nhớ (lib/backup.js); missing: tên các tệp máy chủ không đọc được
 export async function exportFiles(list) {
-  const out = []
+  const files = []
+  const missing = []
   for (const { id, name } of list) {
-    const blob = await (await call('GET', `/files/${id}`)).blob()
-    out.push({ id, name, type: blob.type, data: await toDataURL(blob) })
+    try {
+      const blob = await (await call('GET', `/files/${id}`)).blob()
+      files.push(new Blob([JSON.stringify({ id, name, type: blob.type, data: await toDataURL(blob) })]))
+    } catch (e) {
+      if (!e.status || e.status === 401) throw e // mất mạng, hết phiên: không phải tệp hỏng
+      missing.push(name)
+    }
   }
-  return out
+  return { files, missing }
+}
+export async function restoreFile(f) {
+  let bytes
+  try {
+    bytes = Uint8Array.from(atob(f.data.slice(f.data.indexOf(',') + 1)), (c) => c.charCodeAt(0))
+  } catch {
+    throw new Error(`Tệp minh chứng ${f?.name || ''} trong bản sao lưu bị hỏng`)
+  }
+  // trước đây tệp trống vẫn lưu được, nay máy chủ không nhận
+  if (bytes.length) await putFile(new File([bytes], f.name || f.id, { type: f.type || '' }), f.id)
 }
 
 // ----- dữ liệu của phiên bản cũ, còn nằm trong trình duyệt -----

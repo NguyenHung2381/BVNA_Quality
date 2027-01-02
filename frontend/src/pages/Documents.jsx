@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
-import { Plus, Paperclip, FileSpreadsheet, ExternalLink, Pencil, Trash2, AlertTriangle } from 'lucide-react'
-import { useStore, useMe, unitName, personName, canManageAll, canManageScope, saveBlock, uid } from '../store'
+import { Plus, Paperclip, FileSpreadsheet, ExternalLink, Pencil, Trash2 } from 'lucide-react'
+import { useStore, useMe, unitName, personName, canDeleteDoc, canManageAll, canManageScope, saveBlock, uid } from '../store'
 import { PHASES, STANDARDS, fold } from '../data/catalog'
-import { docIssues, fmtDate, fmtDateTime, daysLeft, isOverdue } from '../lib/rules'
+import { docIssues, fmtDate, fmtDateTime, daysLeft, isOverdue, reviewDate, todayISO } from '../lib/rules'
 import { missingDocs } from '../lib/roadmap'
 import { visibleCrits } from '../lib/view'
 import { MAX_FILE, openFile, putFile } from '../lib/files'
-import { fmtSize } from '../lib/report'
+import { docUses, fmtSize, safeUrl } from '../lib/report'
 import { useReportFiles } from '../components/Report'
 import DataTable from '../components/DataTable'
 import TaskModal, { newTask } from '../components/TaskModal'
@@ -18,7 +18,16 @@ const TYPES = ['Quy trình', 'Quy định', 'Hướng dẫn', 'Quyết định',
 
 export const newDoc = (patch) => ({ title: '', type: 'Quy trình', number: '', rev: '', period: '', issuedAt: '', status: 'draft', standards: [], criteria: [], roundId: '', unitId: '', reviewAt: '', link: '', note: '', ...patch })
 
+// Địa chỉ web mở được (gõ thiếu https:// thì phải có tên miền); thư mục chia sẻ, "iOffice số 12" thì chỉ hiện chữ để chép
+const webUrl = (link) => (/^\s*(https?:|[^\s/\\]+\.[^\s/\\]+)/i.test(link || '') ? safeUrl(link) : null)
+
 const open = (f) => openFile(f.fileId).then((ok) => ok || say('Không mở được tệp, có thể tệp đã bị xóa.'))
+
+async function remove(state, api, d) {
+  const uses = docUses(state, d.id)
+  if (uses.length) return say(`Không xóa được "${d.title}" vì đang là căn cứ ở: ${uses.slice(0, 5).join('; ')}${uses.length > 5 ? ` và ${uses.length - 5} nơi khác` : ''}. Không dùng nữa thì sửa trạng thái thành Hết hiệu lực.`)
+  if (await ask('Xóa văn bản', `Xóa "${d.title}"?`, { danger: true })) api.deleteDocument(d.id)
+}
 
 // Văn bản còn thiếu ở các tiêu chí người này được xem
 const useMissing = () => {
@@ -30,13 +39,17 @@ const useMissing = () => {
   }, [state, me])
 }
 
+const NO_FILTER = { q: '', status: '', type: '', unit: '', check: false, soon: false }
+// Chưa quá hạn rà soát nhưng còn không quá 60 ngày
+const isSoon = (d) => d.status === 'issued' && !!d.reviewAt && daysLeft(d.reviewAt) >= 0 && daysLeft(d.reviewAt) <= 60
+
 export default function Documents({ query }) {
   const { state, api } = useStore()
   const me = useMe()
   const [tab, setTab] = useState(query.get('tab') || 'list')
   const missing = useMissing()
   const blankDoc = newDoc({ unitId: me.unitId })
-  const [f, setF] = useState({ q: '', status: '', type: '', unit: '', check: false })
+  const [f, setF] = useState(NO_FILTER)
   const [edit, setEdit] = useState(null)
 
   const list = useMemo(() => {
@@ -46,13 +59,14 @@ export default function Documents({ query }) {
         (!f.status || d.status === f.status) &&
         (!f.type || d.type === f.type) &&
         (!f.check || docIssues(d, state.activeRoundId).length > 0) &&
+        (!f.soon || isSoon(d)) &&
         (!f.unit || d.unitId === f.unit) &&
         (!q || fold(`${d.title} ${d.number} ${d.standards?.join(' ')}`).includes(q)),
     )
   }, [state.documents, state.activeRoundId, f])
 
   const count = (s) => state.documents.filter((d) => d.status === s).length
-  const reviewDue = state.documents.filter((d) => d.status === 'issued' && d.reviewAt && daysLeft(d.reviewAt) <= 60)
+  const reviewDue = state.documents.filter(isSoon)
   const canEdit = (d) => canManageAll(me) || d.unitId === me.unitId || d.createdBy === me.id
 
   const toCheck = state.documents.filter((d) => docIssues(d, state.activeRoundId).length).length
@@ -64,12 +78,12 @@ export default function Documents({ query }) {
         title="Văn bản & minh chứng"
         sub={
           <>
-            Sổ đăng ký quy trình, quy định, hướng dẫn… gắn với tiêu chuẩn. Theo nguyên tắc chấm, tiêu chí về văn bản chỉ "Đạt" khi văn bản đã được ban hành chính thức.
+            Tiêu chí về văn bản chỉ "Đạt" khi đã gắn văn bản. Văn bản đã ban hành hay chưa do thẩm định viên xem xét.
           </>
         }
       >
         <div className="head-actions">
-          <button
+          {tab === 'list' && <button
             className="btn"
             onClick={() =>
               downloadExcel('So-dang-ky-van-ban-TCCS', {
@@ -80,7 +94,7 @@ export default function Documents({ query }) {
             }
           >
             <FileSpreadsheet size={16} /> Xuất Excel
-          </button>
+          </button>}
           <button className="btn primary" onClick={() => setEdit(blankDoc)}>
             <Plus size={16} /> Thêm văn bản
           </button>
@@ -99,31 +113,34 @@ export default function Documents({ query }) {
       {tab === 'list' && (
       <>
       <div className="stats">
-        <Stat label="Đã ban hành" value={count('issued')} tone="good" onClick={() => setF({ ...f, status: 'issued' })} />
-        <Stat label="Chờ ban hành" value={count('review')} onClick={() => setF({ ...f, status: 'review' })} />
-        <Stat label="Dự thảo" value={count('draft')} onClick={() => setF({ ...f, status: 'draft' })} />
-        <Stat label="Cần rà soát: hết hiệu lực, quá hạn, sai kỳ" value={toCheck} tone={toCheck ? 'critical' : 'muted'} onClick={() => setF({ ...f, check: !f.check })} />
-        <Stat label="Đến hạn rà soát (≤ 60 ngày)" value={reviewDue.length} icon={AlertTriangle} tone={reviewDue.length ? 'critical' : 'muted'} />
+        <Stat label="Đã ban hành" value={count('issued')} tone="good" onClick={() => setF({ ...NO_FILTER, status: 'issued' })} />
+        <Stat label="Chờ ban hành" value={count('review')} onClick={() => setF({ ...NO_FILTER, status: 'review' })} />
+        <Stat label="Dự thảo" value={count('draft')} onClick={() => setF({ ...NO_FILTER, status: 'draft' })} />
+        <Stat label="Cần rà soát" sub="hết hiệu lực, quá hạn, sai kỳ" value={toCheck} tone={toCheck ? 'critical' : 'muted'} onClick={() => setF({ ...NO_FILTER, check: true })} />
+        <Stat label="Sắp đến hạn rà soát" sub="trong 60 ngày tới" value={reviewDue.length} tone={reviewDue.length ? 'critical' : 'muted'} onClick={() => setF({ ...NO_FILTER, soon: true })} />
       </div>
 
       <div className="filters card">
         <SearchBox value={f.q} onChange={(q) => setF({ ...f, q })} placeholder="Tìm tên, số hiệu, mã tiêu chuẩn…" />
-        <Select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
+        <Select aria-label="Lọc theo trạng thái" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
           <option value="">Mọi trạng thái</option>
           <Options items={Object.entries(DOC_STATUS)} />
         </Select>
-        <Select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
+        <Select aria-label="Lọc theo loại" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
           <option value="">Mọi loại</option>
           {TYPES.map((t) => (
             <option key={t}>{t}</option>
           ))}
         </Select>
-        <Select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>
+        <Select aria-label="Lọc theo đơn vị" value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>
           <option value="">Mọi đơn vị</option>
           <Options items={state.units} />
         </Select>
         <label className="crit-only">
           <input type="checkbox" checked={f.check} onChange={(e) => setF({ ...f, check: e.target.checked })} /> Cần rà soát
+        </label>
+        <label className="crit-only">
+          <input type="checkbox" checked={f.soon} onChange={(e) => setF({ ...f, soon: e.target.checked })} /> Sắp đến hạn rà soát
         </label>
       </div>
 
@@ -150,6 +167,7 @@ export default function Documents({ query }) {
                 <div className="muted small">
                   Dùng cho {roundName(d.roundId)} · {personName(state, d.createdBy)} cung cấp {fmtDate(d.createdAt)}
                 </div>
+                {d.link && !webUrl(d.link) && <div className="muted small">Nơi lưu: {d.link}</div>}
                 <div className="chips">
                   {d.standards?.map((c) => (
                     <a key={c} className="chip" href={`#/standards/${c}`}>
@@ -190,20 +208,20 @@ export default function Documents({ query }) {
                     <Paperclip size={15} />
                   </button>
                 )}
-                {d.link && (
-                  <a className="icon-btn" href={d.link} target="_blank" rel="noreferrer" title="Mở tệp/đường dẫn">
+                {webUrl(d.link) && (
+                  <a className="icon-btn" href={webUrl(d.link)} target="_blank" rel="noreferrer" title="Mở tệp/đường dẫn">
                     <ExternalLink size={15} />
                   </a>
                 )}
                 {canEdit(d) && (
-                  <>
-                    <button className="icon-btn" onClick={() => setEdit(d)} aria-label="Sửa">
-                      <Pencil size={15} />
-                    </button>
-                    <button className="icon-btn subtle" onClick={async () => (await ask('Xóa văn bản', `Xóa "${d.title}"?`, { danger: true })) && api.deleteDocument(d.id)} aria-label="Xóa">
-                      <Trash2 size={15} />
-                    </button>
-                  </>
+                  <button className="icon-btn" onClick={() => setEdit(d)} aria-label="Sửa">
+                    <Pencil size={15} />
+                  </button>
+                )}
+                {canDeleteDoc(me, d) && (
+                  <button className="icon-btn subtle" onClick={() => remove(state, api, d)} aria-label="Xóa">
+                    <Trash2 size={15} />
+                  </button>
                 )}
               </>
             ),
@@ -242,6 +260,21 @@ function Missing({ rows, phase, onDraft }) {
           <option value="">Mọi tình trạng ({scoped.length})</option>
           <Options items={Object.entries(MISSING).map(([k, [label]]) => [k, `${label} (${scoped.filter((x) => x.status === k).length})`])} />
         </Select>
+        <span className="grow" />
+        <button
+          className="btn sm"
+          disabled={!shown.length}
+          onClick={() =>
+            downloadExcel(`Van-ban-con-thieu_${todayISO()}`, {
+              title: 'TIÊU CHÍ MỨC 1 KHÔNG ĐẠT CẦN VĂN BẢN',
+              subtitle: `Kỳ: ${state.rounds.find((r) => r.id === state.activeRoundId)?.name || ''} · ${shown.length} tiêu chí`,
+              header: ['STT', 'Tiêu chí', 'Nội dung', 'Đơn vị chủ trì', 'Ưu tiên', 'Khoảng trống', 'Văn bản', 'Tình trạng', 'Hạn'],
+              rows: shown.map((x, i) => [i + 1, `${x.s.code}.${x.c.no}`, x.c.text, unitName(state, x.lead), x.priority, x.a.gap || '', x.docs.map((d) => `${d.title}${d.number ? ` (${d.number})` : ''}`).join('\n'), MISSING[x.status][0], fmtDate(x.due)]),
+            })
+          }
+        >
+          <FileSpreadsheet size={14} /> Excel
+        </button>
       </div>
       <p className="muted small">Tiêu chí Mức 1 Không đạt trong kỳ "{state.rounds.find((r) => r.id === state.activeRoundId)?.name}", trừ tiêu chí chấm bằng lấy mẫu hoặc quan sát. Một văn bản có thể đáp ứng nhiều tiêu chí, chọn trong biểu mẫu văn bản. Văn bản ban hành xong vẫn phải gắn vào tiêu chí và chấm lại ở kỳ sau.</p>
       <DataTable
@@ -322,7 +355,8 @@ function Missing({ rows, phase, onDraft }) {
 // onSaved nhận mã văn bản vừa lưu
 export function DocModal({ doc, onClose, onSaved }) {
   const { state, api } = useStore()
-  const [d, setD] = useState(doc)
+  // hạn tính hỏng ở bản cũ (4-05-10) thì tính lại
+  const [d, setD] = useState(() => (doc.reviewAt && !/^\d{4}-/.test(doc.reviewAt) ? { ...doc, reviewAt: reviewDate(doc.issuedAt) } : doc))
   const set = (k, v) => setD((x) => ({ ...x, [k]: v }))
   const files = useReportFiles()
   const gaps = useMissing().filter((x) => d.standards.includes(x.s.code))
@@ -389,6 +423,7 @@ export function DocModal({ doc, onClose, onSaved }) {
         </div>
         <Field label="Hoặc đường dẫn" full>
           <input value={d.link} onChange={(e) => set('link', e.target.value)} placeholder="Google Drive, iOffice, thư mục chia sẻ…" />
+          {d.link?.trim() && !webUrl(d.link) && <div className="muted small">Không phải địa chỉ web nên trong sổ chỉ hiện chữ để chép, không bấm mở được.</div>}
         </Field>
         <Field label="Tên văn bản *" full>
           <input value={d.title} onChange={(e) => set('title', e.target.value)} autoFocus />
@@ -415,7 +450,8 @@ export function DocModal({ doc, onClose, onSaved }) {
                 value={d.issuedAt}
                 onChange={(e) => {
                   const v = e.target.value
-                  setD((x) => ({ ...x, issuedAt: v, reviewAt: x.reviewAt || (v ? `${Number(v.slice(0, 4)) + 2}${v.slice(4)}` : '') }))
+                  // hạn đang là hạn tính sẵn thì tính lại theo ngày mới; hạn tự đặt thì giữ
+                  setD((x) => ({ ...x, issuedAt: v, reviewAt: !x.reviewAt || x.reviewAt === reviewDate(x.issuedAt) ? reviewDate(v) : x.reviewAt }))
                 }}
               />
             </Field>
